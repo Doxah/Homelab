@@ -30,6 +30,7 @@ Livré **pré-rempli** avec une ligne commentée par variable : `sops compose/tr
 | `ACME_EMAIL` | Compte Let's Encrypt |
 | `CF_DNS_API_TOKEN` | Token Cloudflare **dédié** (https://dash.cloudflare.com/profile/api-tokens → *Create Token* → modèle *Edit zone DNS*) avec 2 permissions : **Zone › DNS › Edit** + **Zone › Zone › Read**, ressources = la zone du domaine. Jamais la Global API Key |
 | `ADMIN_CIDRS` | Réseaux autorisés sur les interfaces d'admin, séparés par des virgules (ex. le LAN de ton PC) |
+| `AMI_CIDRS` | Réseau du VPN invités (instance OpenVPN séparée, filtrée sur pfSense). Utilisé par le middleware `lan-admin-ami@docker` = `ADMIN_CIDRS` + `AMI_CIDRS`, réservé aux services partagés (n8n, Postiz) |
 | `DOCKER_GID` | GID du groupe `docker` du Mini PC : `getent group docker \| cut -d: -f3` |
 
 ## Premier démarrage

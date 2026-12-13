@@ -11,7 +11,7 @@ Sonde blackbox ─────────────────────�
 | | |
 |---|---|
 | Image | `n8nio/n8n` (version figée dans `compose.yaml`, n8n 3.x) |
-| Accès | `https://n8n.<DOMAIN>` via Traefik, limité à `ADMIN_CIDRS` (postes d'admin + VPN) ; port 5678 non publié |
+| Accès | `https://n8n.<DOMAIN>` via Traefik, limité à `ADMIN_CIDRS` + `AMI_CIDRS` (postes d'admin, VPN admin, VPN invités ; middleware `lan-admin-ami@docker`) ; port 5678 non publié |
 | Données | `./data` (base `database.sqlite`, fichiers binaires `storage/`, `config`), propriétaire 1000:1000, non versionné |
 | Secrets | `secrets.sops.env` : `N8N_ENCRYPTION_KEY` ; `DOMAIN` vient de `compose/commun.sops.env` |
 
@@ -19,7 +19,7 @@ Sonde blackbox ─────────────────────�
 | Sujet | Choix | Pourquoi |
 |---|---|---|
 | Base | SQLite (défaut) | Un seul conteneur ; Portabase la copie à chaud sans mot de passe. PostgreSQL seulement si le volume d'exécutions le demande |
-| Accès | `lan-admin` sur tout le domaine | L'éditeur et ses identifiants enregistrés sont une interface d'admin |
+| Accès | `lan-admin-ami` sur tout le domaine | Partagé avec le VPN invités ; l'éditeur reste une interface sensible (identifiants enregistrés) : comptes n8n séparés |
 | Webhooks depuis Internet | Désactivés | À ouvrir chemin par chemin quand un besoin réel arrive (voir plus bas) |
 | SSRF | Protection activée, seuls `*.<DOMAIN>` autorisés parmi les IP privées | Un workflow ne peut pas joindre pfSense, les NAS ou un socket Docker par IP ; les services du homelab passent par Traefik |
 | Exécutions | Purge après 7 jours | Base légère, sauvegardes rapides |

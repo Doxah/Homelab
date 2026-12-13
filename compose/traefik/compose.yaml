@@ -1,5 +1,5 @@
 # Traefik : reverse proxy du Mini PC (remplace npmplus, CT LXC du T130).
-# Secrets : secrets.sops.env (DOMAIN, BIND_IP, ACME_EMAIL, CF_DNS_API_TOKEN, ADMIN_CIDRS, DOCKER_GID).
+# Secrets : secrets.sops.env (DOMAIN, BIND_IP, ACME_EMAIL, CF_DNS_API_TOKEN, ADMIN_CIDRS, AMI_CIDRS, DOCKER_GID).
 # Lancement : scripts/compose-up.sh traefik
 # Données : ./data/acme.json (certificats Let's Encrypt + clé du compte ACME), 1000:1000 en 600. Jamais dans Git.
 #
@@ -102,6 +102,9 @@ services:
       traefik.http.routers.dashboard.middlewares: lan-admin@docker
       # Middleware partagé « postes d'admin » : utilisable par toutes les stacks (lan-admin@docker) et par dynamic/*.yml
       traefik.http.middlewares.lan-admin.ipallowlist.sourcerange: ${ADMIN_CIDRS:?secret manquant}   # CIDR séparés par des virgules
+      # Middleware « postes d'admin + VPN invités » : ADMIN_CIDRS + AMI_CIDRS (VPN invités, instance OpenVPN séparée).
+      # Réservé aux services partagés (n8n, Postiz) : ne jamais l'utiliser sur une interface d'admin (Traefik, Vaultwarden…).
+      traefik.http.middlewares.lan-admin-ami.ipallowlist.sourcerange: ${ADMIN_CIDRS:?secret manquant},${AMI_CIDRS:?secret manquant}
 
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]

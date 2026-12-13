@@ -35,7 +35,7 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.n8n.rule: Host(`n8n.${DOMAIN:?secret manquant}`)
-      traefik.http.routers.n8n.middlewares: lan-admin@docker   # éditeur et API : postes d'admin + VPN uniquement
+      traefik.http.routers.n8n.middlewares: lan-admin-ami@docker   # éditeur et API : postes d'admin + VPN admin + VPN invités
       traefik.http.routers.n8n.service: n8n
       # Santé seulement, sans lan-admin : la sonde blackbox vient du réseau Docker (lan-admin y répond 403)
       traefik.http.routers.n8n-sante.rule: Host(`n8n.${DOMAIN:?secret manquant}`) && Path(`/healthz`)

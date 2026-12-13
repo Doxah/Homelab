@@ -14,7 +14,7 @@ Postes d'admin / VPN ──► Traefik postiz.<domaine> (lan-admin) ──► po
 | | |
 |---|---|
 | Image | `ghcr.io/gitroomhq/postiz-app` (version figée dans `compose.yaml`) + Temporal, Elasticsearch, PostgreSQL, Valkey |
-| Accès | `https://postiz.<DOMAIN>` via Traefik, limité à `ADMIN_CIDRS` (postes d'admin + VPN) ; aucun port publié |
+| Accès | `https://postiz.<DOMAIN>` via Traefik, limité à `ADMIN_CIDRS` + `AMI_CIDRS` (postes d'admin, VPN admin, VPN invités ; middleware `lan-admin-ami@docker`) ; aucun port publié |
 | Données | `./data` (médias, dumps, index Elasticsearch) et `./postgres-data` (deux bases) — jamais dans Git |
 | Secrets | `secrets.sops.env` : 4 obligatoires + clés d'API facultatives par réseau ; `DOMAIN` vient de `compose/commun.sops.env` |
 | Mémoire | ~2,5 Go en service (Postiz ~1 Go, Elasticsearch ~600 Mo, Temporal ~300 Mo) |
@@ -28,7 +28,7 @@ Postes d'admin / VPN ──► Traefik postiz.<domaine> (lan-admin) ──► po
 | Redis | Valkey en mémoire (même image qu'Immich) | Cache seulement depuis le passage à Temporal |
 | Réseaux | Seul `postiz` a Internet ; bases, Valkey et Temporal sur deux réseaux `internal` | Rien d'autre n'a besoin de sortir |
 | Jetons des réseaux | Chiffrés en base (`ENCRYPTION_PROVIDER=local`, v2.26+) | Une copie de la base ne donne pas accès aux comptes |
-| Accès | `lan-admin` sur tout le domaine | Interface d'admin ; `/uploads/` ouvrable seul si besoin (plus bas) |
+| Accès | `lan-admin-ami` sur tout le domaine | Partagé avec le VPN invités ; `/uploads/` ouvrable seul si besoin (plus bas) |
 | Sauvegarde des bases | Service `db-dump` (pg_dump) dans `./data/db-dumps` | Mots de passe hors de `databases.json` (dépôt public), comme Immich |
 
 ## Clé critique : `POSTIZ_ENCRYPTION_KEY`
@@ -106,7 +106,7 @@ Pour les premières :
 | Symptôme dans les logs | Option à ajuster |
 |---|---|
 | postiz : `Operation not permitted` (nginx, pm2) | `cap_add` : `NET_BIND_SERVICE`, puis `KILL` ; en dernier recours retirer `cap_drop` |
-| postgres : `data directory ... has wrong ownership` | `sudo chown -R 70:70 postgres-data/<base>` |
+| postgres : `initdb: error: could not change permissions of directory` ou `data directory ... has wrong ownership` | dossier créé par Docker en root (étape 2 sautée) : `sudo chown -R 70:70 postgres-data/<base>` (vécu au 1er lancement) |
 | elasticsearch : `chroot: cannot change root directory to '/': Operation not permitted` (exit 125) | `user: "1000:0"` manquant : l'image tente de quitter root par `chroot` (vécu au 1er lancement) |
 | elasticsearch : `AccessDeniedException` sur `/usr/share/elasticsearch/data` | `data/elasticsearch` pas en 1000 : `sudo chown -R 1000:0 data/elasticsearch` |
 | elasticsearch : `max virtual memory areas vm.max_map_count [65530] is too low` | sur l'hôte (sudoer) : `sysctl -w vm.max_map_count=262144` + fichier dans `/etc/sysctl.d/` |

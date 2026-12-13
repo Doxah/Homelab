@@ -40,7 +40,7 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.routers.postiz.rule: Host(`postiz.${DOMAIN:?secret manquant}`)
-      traefik.http.routers.postiz.middlewares: lan-admin@docker   # interface d'admin : postes d'admin + VPN
+      traefik.http.routers.postiz.middlewares: lan-admin-ami@docker   # postes d'admin + VPN admin + VPN invités
       traefik.http.routers.postiz.service: postiz
       # Médias lus par Instagram/Facebook/Threads/TikTok depuis Internet : décommenter + route Cloudflare, voir README
       # traefik.http.routers.postiz-uploads.rule: Host(`postiz.${DOMAIN:?secret manquant}`) && PathPrefix(`/uploads/`)
@@ -236,6 +236,7 @@ services:
       discovery.type: single-node
       ES_JAVA_OPTS: -Xms256m -Xmx256m
       xpack.security.enabled: "false"              # réseau interne sans accès extérieur
+      ingest.geoip.downloader.enabled: "false"     # réseau sans Internet : sinon UnknownHostException geoip.elastic.co au démarrage
       cluster.routing.allocation.disk.threshold_enabled: "true"
       cluster.routing.allocation.disk.watermark.low: 512mb
       cluster.routing.allocation.disk.watermark.high: 256mb

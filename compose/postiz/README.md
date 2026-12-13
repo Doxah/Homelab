@@ -98,7 +98,7 @@ Pour les premières :
 | postiz-postgres, postiz-temporal-postgres | `70:70`, `cap_drop: ALL`, `read_only`, réseau interne | — |
 | postiz-redis | `1000:1000`, `cap_drop: ALL`, `read_only`, `/data` en tmpfs, réseau interne | — |
 | postiz-temporal | utilisateur `temporal` de l'image, `cap_drop: ALL`, réseau interne | pas de `read_only` (auto-setup écrit sa config) |
-| postiz-temporal-es | utilisateur `elasticsearch` (1000), `cap_drop: ALL`, réseau interne | pas de `read_only` |
+| postiz-temporal-es | `1000:0` (au lieu de root → `chroot`), `cap_drop: ALL`, réseau interne | pas de `read_only` |
 | postiz-db-dump | `1000:1000`, `cap_drop: ALL`, `read_only` | — |
 
 **Non testé** : si un conteneur ne démarre pas, relâcher **une seule** option à la fois :
@@ -107,6 +107,7 @@ Pour les premières :
 |---|---|
 | postiz : `Operation not permitted` (nginx, pm2) | `cap_add` : `NET_BIND_SERVICE`, puis `KILL` ; en dernier recours retirer `cap_drop` |
 | postgres : `data directory ... has wrong ownership` | `sudo chown -R 70:70 postgres-data/<base>` |
+| elasticsearch : `chroot: cannot change root directory to '/': Operation not permitted` (exit 125) | `user: "1000:0"` manquant : l'image tente de quitter root par `chroot` (vécu au 1er lancement) |
 | elasticsearch : `AccessDeniedException` sur `/usr/share/elasticsearch/data` | `data/elasticsearch` pas en 1000 : `sudo chown -R 1000:0 data/elasticsearch` |
 | elasticsearch : `max virtual memory areas vm.max_map_count [65530] is too low` | sur l'hôte (sudoer) : `sysctl -w vm.max_map_count=262144` + fichier dans `/etc/sysctl.d/` |
 | temporal : `connection refused` / reste `starting` | attendre `temporal-postgres` et `temporal-es` (healthy) ; `docker logs postiz-temporal` |

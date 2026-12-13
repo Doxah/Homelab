@@ -18,4 +18,5 @@ immich      : restart up
 backrest    : restart
 monitoring  : restart up
 n8n         : restart up
+postiz      : restart up
 jellyfin    : restart !gluetun          # recréer/relancer gluetun change le port forwardé et coupe les lectures

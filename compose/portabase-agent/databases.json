@@ -216,6 +216,20 @@
         ],
         "one_file_system": true
       }
+    },
+    {
+      "name": "postiz-fichiers",
+      "type": "files",
+      "path": "/sources/postiz",
+      "generated_id": "ae2a402e-ec29-4ff1-8350-166fa6f16da6",
+      "options": {
+        "method": "snapshot",
+        "exclude": [
+          "/elasticsearch",
+          "/db-dumps/*.tmp"
+        ],
+        "one_file_system": true
+      }
     }
   ]
 }

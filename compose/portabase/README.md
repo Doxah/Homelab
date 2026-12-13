@@ -66,6 +66,7 @@ docker logs -f portabase-agent       # « 18 instances loaded », agent « en li
 | `immich-dumps` | 05:50 | 7 j, 4 sem, 6 mois |
 | `homeassistant-base`, `homeassistant-fichiers` | 05:55 | 7 j, 4 sem, 6 mois |
 | `n8n-base`, `n8n-fichiers` | 06:00 | 7 j, 4 sem, 6 mois |
+| `postiz-fichiers` (médias + dumps des bases faits à 05:35) | 06:05 | 7 j, 4 sem, 6 mois |
 
 L'agent traite une sauvegarde à la fois (`MAX_CONCURRENT_BACKUPS=1`) : les sources d'un même créneau passent à la suite.
 

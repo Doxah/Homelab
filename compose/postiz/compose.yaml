@@ -1,0 +1,307 @@
+# Postiz : planification de publications sur les réseaux sociaux (https://postiz.com/)
+# Basé sur le compose officiel (https://github.com/gitroomhq/postiz-docker-compose), durci et versions figées.
+# Secrets : secrets.sops.env (JWT, mots de passe des bases, clé de chiffrement, clés d'API des réseaux) + compose/commun.sops.env (DOMAIN).
+# Lancement : scripts/compose-up.sh postiz
+# Publié par Traefik (postiz.<DOMAIN>), réservé aux postes d'admin et au VPN (lan-admin). Aucun port publié sur l'hôte.
+# Médias pour Instagram, Facebook, Threads, TikTok… : ces plateformes téléchargent l'image depuis /uploads/, voir README.
+#
+# Données (jamais dans Git) :
+#   ./data/uploads           médias envoyés dans Postiz ; propriétaire administrateur
+#   ./data/db-dumps          dumps quotidiens des bases (service db-dump) : ce que Portabase sauvegarde
+#   ./data/elasticsearch     index de visibilité de Temporal (non sauvegardé) ; propriétaire 1000:1000
+#   ./postgres-data/postiz   base de Postiz      ; propriétaire 70:70, disque local obligatoire
+#   ./postgres-data/temporal base de Temporal    ; propriétaire 70:70, disque local obligatoire
+#
+# Réseaux : « proxy » (Traefik + Internet, pour Postiz seulement), « interne » (Postiz + sa base + Valkey) et
+# « temporal » (Postiz + moteur Temporal), tous deux sans accès Internet.
+name: postiz
+
+x-durcissement: &durcissement
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+services:
+  postiz:
+    <<: *durcissement
+    image: ghcr.io/gitroomhq/postiz-app:v2.26.4    # version figée (mise à jour de sécurité du 2026-12-11), Renovate
+    container_name: postiz
+
+    # EXCEPTION DOCUMENTÉE : l'image lance nginx (root, workers en www) et pm2 (backend, frontend, orchestrateur).
+    # Pas de `user:` ni de read_only. Capacités minimales pour nginx et pm2 (NON TESTÉ, voir README).
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+
+    mem_limit: 2g                                  # Next.js + NestJS + workers Temporal
+    cpus: 2.0
+    pids_limit: 1000
+
+    networks: [proxy, interne, temporal]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.postiz.rule: Host(`postiz.${DOMAIN:?secret manquant}`)
+      traefik.http.routers.postiz.middlewares: lan-admin@docker   # interface d'admin : postes d'admin + VPN
+      traefik.http.routers.postiz.service: postiz
+      # Médias lus par Instagram/Facebook/Threads/TikTok depuis Internet : décommenter + route Cloudflare, voir README
+      # traefik.http.routers.postiz-uploads.rule: Host(`postiz.${DOMAIN:?secret manquant}`) && PathPrefix(`/uploads/`)
+      # traefik.http.routers.postiz-uploads.service: postiz
+      traefik.http.services.postiz.loadbalancer.server.port: "5000"
+
+    environment:
+      TZ: Europe/Paris
+      # --- URLs (derrière Traefik, en HTTPS) ---
+      MAIN_URL: https://postiz.${DOMAIN:?secret manquant}
+      FRONTEND_URL: https://postiz.${DOMAIN:?secret manquant}
+      NEXT_PUBLIC_BACKEND_URL: https://postiz.${DOMAIN:?secret manquant}/api
+      BACKEND_INTERNAL_URL: http://localhost:3000
+      # --- Services ---
+      JWT_SECRET: ${POSTIZ_JWT_SECRET:?secret manquant}
+      DATABASE_URL: postgresql://postiz:${POSTIZ_DB_PASSWORD:?secret manquant}@postgres:5432/postiz
+      REDIS_URL: redis://redis:6379
+      TEMPORAL_ADDRESS: temporal:7233
+      IS_GENERAL: "true"                           # obligatoire pour l'auto-hébergement
+      RUN_CRON: "true"
+      DISABLE_REGISTRATION: "false"                # passer à "true" une fois le compte créé (voir README)
+      API_LIMIT: "30"
+      NX_ADD_PLUGINS: "false"
+      # --- Chiffrement des jetons des réseaux connectés dans la base (AES-256-GCM, depuis v2.26) ---
+      ENCRYPTION_PROVIDER: local
+      ENCRYPTION_KEY: ${POSTIZ_ENCRYPTION_KEY:?secret manquant}
+      # --- Médias en local ---
+      STORAGE_PROVIDER: local
+      UPLOAD_DIRECTORY: /uploads
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: /uploads
+      # --- Applications des réseaux sociaux : vides tant que non renseignées dans secrets.sops.env ---
+      X_API_KEY: ${X_API_KEY:-}
+      X_API_SECRET: ${X_API_SECRET:-}
+      LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID:-}
+      LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET:-}
+      REDDIT_CLIENT_ID: ${REDDIT_CLIENT_ID:-}
+      REDDIT_CLIENT_SECRET: ${REDDIT_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      THREADS_APP_ID: ${THREADS_APP_ID:-}
+      THREADS_APP_SECRET: ${THREADS_APP_SECRET:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      TIKTOK_CLIENT_ID: ${TIKTOK_CLIENT_ID:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      PINTEREST_CLIENT_ID: ${PINTEREST_CLIENT_ID:-}
+      PINTEREST_CLIENT_SECRET: ${PINTEREST_CLIENT_SECRET:-}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      DISCORD_BOT_TOKEN_ID: ${DISCORD_BOT_TOKEN_ID:-}
+      MASTODON_URL: ${MASTODON_URL:-https://mastodon.social}
+      MASTODON_CLIENT_ID: ${MASTODON_CLIENT_ID:-}
+      MASTODON_CLIENT_SECRET: ${MASTODON_CLIENT_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+    volumes:
+      - ./data/uploads:/uploads
+
+    healthcheck:                                   # repris du compose officiel
+      test: ["CMD", "node", "-e", "const r=require('http').get('http://localhost:5000/',res=>process.exit(res.statusCode<500?0:1));r.on('error',()=>process.exit(1));r.setTimeout(4000,()=>{r.destroy();process.exit(1)})"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+
+  postgres:
+    <<: *durcissement
+    image: postgres:17.11-alpine                   # même image que Portabase ; ne pas changer de majeure sans dump/restauration
+    container_name: postiz-postgres
+    user: "70:70"                                  # utilisateur postgres de l'image alpine
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:uid=70,gid=70
+    shm_size: 128mb
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    environment:
+      POSTGRES_USER: postiz
+      POSTGRES_PASSWORD: ${POSTIZ_DB_PASSWORD:?secret manquant}
+      POSTGRES_DB: postiz
+    volumes:
+      - ./postgres-data/postiz:/var/lib/postgresql/data
+    networks: [interne]                            # jamais publiée, aucun accès Internet
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postiz -d postiz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    <<: *durcissement
+    # Même image que Immich (Valkey, compatible Redis 7.2) : cache seulement, rien à conserver
+    image: docker.io/valkey/valkey:9@sha256:c123e3715db63d06d4ad6964884037aa0d5d4d703939b9929954112889708e1d
+    container_name: postiz-redis
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /data:uid=1000,gid=1000
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    networks: [interne]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------- Moteur Temporal (files de travail de Postiz depuis v2.12) ----------------
+  temporal:
+    <<: *durcissement
+    image: temporalio/auto-setup:1.28.1            # version du compose officiel ; crée les schémas au démarrage
+    container_name: postiz-temporal
+    # Pas de read_only : auto-setup écrit sa configuration au démarrage. Utilisateur temporal (non root) de l'image.
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 300
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?secret manquant}
+      POSTGRES_SEEDS: temporal-postgres
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+      ENABLE_ES: "true"
+      ES_SEEDS: temporal-es
+      ES_VERSION: v7
+      TEMPORAL_NAMESPACE: default
+    volumes:
+      - ./temporal-dynamicconfig:/etc/temporal/config/dynamicconfig:ro
+    networks: [temporal]                           # pas d'interface web publiée : CLI via docker exec (voir README)
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "temporal:7233"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    depends_on:
+      temporal-postgres:
+        condition: service_healthy
+      temporal-es:
+        condition: service_healthy
+
+  temporal-postgres:
+    <<: *durcissement
+    image: postgres:17.11-alpine                   # compose officiel : postgres 16 ; 17 supporté par le plugin postgres12
+    container_name: postiz-temporal-postgres
+    user: "70:70"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:uid=70,gid=70
+    shm_size: 128mb
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD:?secret manquant}
+    volumes:
+      - ./postgres-data/temporal:/var/lib/postgresql/data
+    networks: [temporal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  temporal-es:
+    <<: *durcissement
+    image: elasticsearch:7.17.27                   # version du compose officiel (visibilité Temporal)
+    container_name: postiz-temporal-es
+    # Utilisateur elasticsearch (1000) de l'image ; pas de read_only (config et logs écrits au démarrage)
+    mem_limit: 1g                                  # tas Java 256 Mo + hors tas
+    cpus: 1.0
+    pids_limit: 500
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: -Xms256m -Xmx256m
+      xpack.security.enabled: "false"              # réseau interne sans accès extérieur
+      cluster.routing.allocation.disk.threshold_enabled: "true"
+      cluster.routing.allocation.disk.watermark.low: 512mb
+      cluster.routing.allocation.disk.watermark.high: 256mb
+      cluster.routing.allocation.disk.watermark.flood_stage: 128mb
+    volumes:
+      - ./data/elasticsearch:/usr/share/elasticsearch/data
+    networks: [temporal]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ---------------- Sauvegarde : dumps des bases pour Portabase ----------------
+  # Les bases ont un mot de passe : pas dans databases.json (dépôt public). Comme Immich, des dumps cohérents
+  # sont écrits sur le disque local (au démarrage puis chaque jour à 05:35, 7 jours gardés) et Portabase les copie à 06:05.
+  db-dump:
+    <<: *durcissement
+    image: postgres:17.11-alpine                   # même version que les bases (pg_dump compatible)
+    container_name: postiz-db-dump
+    user: "1000:1000"                              # écrit dans ./data/db-dumps (administrateur)
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 50
+    environment:
+      TZ: Europe/Paris
+      POSTIZ_DB_PASSWORD: ${POSTIZ_DB_PASSWORD:?secret manquant}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?secret manquant}
+    volumes:
+      - ./data/db-dumps:/dumps
+    networks: [interne, temporal]
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        sauver() {   # $$1 hôte, $$2 utilisateur, $$3 base, $$4 mot de passe
+          f=/dumps/$$3-$$(date +%F).dump
+          if PGPASSWORD="$$4" pg_dump -h "$$1" -U "$$2" -d "$$3" -Fc -f "$$f.tmp"; then mv "$$f.tmp" "$$f"; echo "OK $$f";
+          else rm -f "$$f.tmp"; echo "ÉCHEC du dump de $$3" >&2; fi
+        }
+        while true; do
+          sauver postgres postiz postiz "$$POSTIZ_DB_PASSWORD"
+          for b in $$(PGPASSWORD="$$TEMPORAL_DB_PASSWORD" psql -h temporal-postgres -U temporal -d postgres -Atc "select datname from pg_database where datname like 'temporal%'"); do
+            sauver temporal-postgres temporal "$$b" "$$TEMPORAL_DB_PASSWORD"
+          done
+          find /dumps -name '*.dump' -mtime +6 -delete
+          # attendre le prochain 05:35 (heure de Paris)
+          sleep $$(awk -v t="$$(date +%T)" 'BEGIN{split(t,a,":");d=(5*3600+35*60-(a[1]*3600+a[2]*60+a[3])+86400)%86400;print (d==0?86400:d)}')
+        done
+    healthcheck:                                   # malsain si aucun dump de Postiz réussi depuis 26 h
+      test: ["CMD-SHELL", "find /dumps -name 'postiz-*.dump' -mmin -1560 | grep -q ."]
+      interval: 10m
+      timeout: 10s
+      retries: 1
+      start_period: 5m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+
+networks:
+  proxy:
+    external: true                                 # créé par la stack traefik
+  interne:
+    internal: true                                 # Postiz + base + Valkey : pas d'accès Internet
+  temporal:
+    internal: true                                 # moteur Temporal : pas d'accès Internet

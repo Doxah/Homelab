@@ -55,6 +55,7 @@ services:
       - ../immich/data/db-dumps:/sources/immich:ro
       - ../homeassistant/data:/sources/homeassistant:ro
       - ../n8n/data:/sources/n8n:ro
+      - ../postiz/data:/sources/postiz:ro    # médias + dumps des bases (service db-dump)
 
 volumes:
   arcane-data:

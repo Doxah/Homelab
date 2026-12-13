@@ -18,6 +18,7 @@
 | **DiscoPanel** | Panel des serveurs Minecraft ([stack](../compose/discopanel/)) |
 | **Supervision** | Prometheus, Grafana, Loki, Alertmanager ([stack](../compose/monitoring/)) |
 | **n8n** | Automatisation de workflows (SQLite), derrière Traefik, postes d'admin et VPN uniquement ; webhooks Internet fermés par défaut ([stack](../compose/n8n/)). **En mise en service** |
+| **Postiz** | Planification des publications sur les réseaux sociaux (+ Temporal, Elasticsearch, 2× PostgreSQL), postes d'admin et VPN uniquement ; `/uploads/` à ouvrir pour Instagram/Meta ([stack](../compose/postiz/)). **En mise en service** |
 | **ntfy** | Notifications push des alertes et des scripts ([stack](../compose/ntfy/)) |
 | **webhook** | Reçoit le push GitHub pour le déploiement automatique ([stack](../compose/webhook/), [doc](14-deploiement-auto.md)) |
 | **Agent de dépannage** | Claude Code (abonnement Pro) : diagnostique les pannes signalées par Alertmanager, relance ce qui est autorisé, propose les correctifs en PR, rapport quotidien ([stack](../compose/agent/), [doc](15-agent-depannage.md)) |

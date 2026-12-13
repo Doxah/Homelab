@@ -195,6 +195,27 @@
         ],
         "one_file_system": true
       }
+    },
+    {
+      "name": "n8n-base",
+      "type": "sqlite",
+      "path": "/sources/n8n/database.sqlite",
+      "generated_id": "e0adaf20-6930-4e54-aa2c-dc99a5664def"
+    },
+    {
+      "name": "n8n-fichiers",
+      "type": "files",
+      "path": "/sources/n8n",
+      "generated_id": "59e7fbf2-9eb3-4bb7-a5c5-162b4488bd02",
+      "options": {
+        "method": "snapshot",
+        "exclude": [
+          "/database.sqlite*",
+          "/n8nEventLog*",
+          "/crash.journal"
+        ],
+        "one_file_system": true
+      }
     }
   ]
 }

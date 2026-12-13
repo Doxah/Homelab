@@ -1,0 +1,88 @@
+# n8n : automatisation de workflows (https://n8n.io/)
+# Secrets : secrets.sops.env (N8N_ENCRYPTION_KEY) + compose/commun.sops.env (DOMAIN). Lancement : scripts/compose-up.sh n8n
+# Données : ./data (base SQLite database.sqlite, fichiers binaires storage/, config), propriétaire 1000:1000. Jamais dans Git.
+# Publié par Traefik (n8n.<DOMAIN>) via le réseau proxy, réservé aux postes d'admin et au VPN (lan-admin). Aucun port publié sur l'hôte.
+# Seul /healthz est ouvert au LAN (sonde blackbox). Webhooks depuis Internet : désactivés, voir le README.
+#
+# Base : SQLite (défaut de n8n) plutôt que PostgreSQL : un seul conteneur, et Portabase la copie à chaud (sqlite3 .backup)
+# sans mot de passe dans databases.json. Passer à PostgreSQL seulement si le volume d'exécutions le demande.
+services:
+  n8n:
+    image: n8nio/n8n:3.5.6                     # version figée (canal stable au 2026-12-13). Renovate : voir README (bêtas)
+    container_name: n8n
+    restart: unless-stopped
+
+    # --- Identité : l'image tourne déjà en « node » (1000:1000), on le rend explicite ---
+    user: "1000:1000"
+
+    # --- Droits noyau ---
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+    # --- Système de fichiers (NON TESTÉ en lecture seule : voir README « Moindre privilège ») ---
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/node/.cache:uid=1000,gid=1000    # n8n y génère les fichiers de l'interface au démarrage
+
+    # --- Ressources ---
+    mem_limit: 1g                              # monter à 2g si des workflows manipulent de gros fichiers
+    cpus: 2.0
+    pids_limit: 500                            # task runner (nœud Code) = processus enfants
+
+    networks: [proxy]                          # Traefik + accès Internet (API appelées par les workflows)
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.n8n.rule: Host(`n8n.${DOMAIN:?secret manquant}`)
+      traefik.http.routers.n8n.middlewares: lan-admin@docker   # éditeur et API : postes d'admin + VPN uniquement
+      traefik.http.routers.n8n.service: n8n
+      # Santé seulement, sans lan-admin : la sonde blackbox vient du réseau Docker (lan-admin y répond 403)
+      traefik.http.routers.n8n-sante.rule: Host(`n8n.${DOMAIN:?secret manquant}`) && Path(`/healthz`)
+      traefik.http.routers.n8n-sante.service: n8n
+      # Webhooks appelés depuis Internet (GitHub, formulaires…) : décommenter + route Cloudflare, voir README
+      # traefik.http.routers.n8n-webhook.rule: Host(`n8n.${DOMAIN:?secret manquant}`) && PathPrefix(`/webhook/`)
+      # traefik.http.routers.n8n-webhook.service: n8n
+      traefik.http.services.n8n.loadbalancer.server.port: "5678"
+
+    environment:
+      TZ: Europe/Paris
+      GENERIC_TIMEZONE: Europe/Paris           # fuseau des nœuds Schedule / Cron
+
+      # Clé maîtresse : chiffre les identifiants (credentials) enregistrés dans la base. CRITIQUE, voir README.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?secret manquant}
+
+      # Derrière Traefik : URL publique, en-têtes X-Forwarded-* d'un seul proxy
+      N8N_HOST: n8n.${DOMAIN:?secret manquant}
+      N8N_PROTOCOL: https
+      N8N_EDITOR_BASE_URL: https://n8n.${DOMAIN:?secret manquant}/
+      WEBHOOK_URL: https://n8n.${DOMAIN:?secret manquant}/
+      N8N_PROXY_HOPS: "1"
+
+      # Durcissement
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"   # data/config en 600
+      N8N_DIAGNOSTICS_ENABLED: "false"                # pas de télémétrie
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"      # les mises à jour passent par Renovate
+      # SSRF : les workflows ne peuvent pas joindre les IP privées (pfSense, NAS, socket-proxy…) ni localhost,
+      # sauf les services du homelab appelés par leur nom, via Traefik (ntfy, Home Assistant, Immich…).
+      N8N_SSRF_PROTECTION_ENABLED: "true"
+      N8N_SSRF_ALLOWED_HOSTNAMES: "*.${DOMAIN:?secret manquant}"
+
+      # Historique des exécutions : 7 jours (défaut 14) pour garder une base légère
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168"
+
+    volumes:
+      - ./data:/home/node/.n8n                 # le dossier doit exister et appartenir à 1000:1000 AVANT le 1er lancement
+
+    healthcheck:
+      # Pas de curl/wget garanti dans l'image : node (fetch natif)
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s                        # migrations de la base au premier démarrage
+
+networks:
+  proxy:
+    external: true                             # créé par la stack traefik

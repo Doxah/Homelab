@@ -65,6 +65,7 @@ docker logs -f portabase-agent       # « 18 instances loaded », agent « en li
 | `jellyfin-base`, `radarr-base`, `sonarr-base`, `seerr-base`, `jellyfin-config` | 05:45 | 7 j, 4 sem, 6 mois |
 | `immich-dumps` | 05:50 | 7 j, 4 sem, 6 mois |
 | `homeassistant-base`, `homeassistant-fichiers` | 05:55 | 7 j, 4 sem, 6 mois |
+| `n8n-base`, `n8n-fichiers` | 06:00 | 7 j, 4 sem, 6 mois |
 
 L'agent traite une sauvegarde à la fois (`MAX_CONCURRENT_BACKUPS=1`) : les sources d'un même créneau passent à la suite.
 

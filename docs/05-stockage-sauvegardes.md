@@ -31,6 +31,7 @@ QNAP TS-231P2 : non utilisé (candidat pour le NAS externalisé).
 | Config pfSense (`config.xml`) | pfSense | Critique | **À faire** |
 | Immich : base (dumps quotidiens) | `compose/immich/data/db-dumps` | Critique | Portabase `immich-dumps` |
 | Immich : photos et vidéos originales | `UPLOAD_LOCATION` | Critique (souvenirs, non re-téléchargeables) | **Pas encore** : avec le NAS central |
+| n8n : workflows, identifiants chiffrés | `compose/n8n/data` | Important (identifiants illisibles sans `N8N_ENCRYPTION_KEY`) | Portabase `n8n-base` + `n8n-fichiers` ; clé dans SOPS + Vaultwarden |
 | Hôte Mini PC (`/etc`, crontabs, `~/.ssh`, clé age du Mini PC) | Mini PC | Important | Backrest `hote` |
 | Config Jellyfin + *arr, Seerr, Jackett, Transmission | `compose/jellyfin/config` | Important | Backrest `jellyfin` (sans caches, métadonnées, logs) |
 | Serveurs Minecraft + base DiscoPanel | données DiscoPanel | Important | Backrest `discopanel` |

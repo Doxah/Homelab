@@ -8,3 +8,4 @@
     - 'https://convert.${DOMAIN}/'
     - 'https://ntfy.${DOMAIN}/v1/health'
     # - 'https://immich.${DOMAIN}/api/server/ping'  # Immich : décommenter une fois la stack lancée
+    # - 'https://n8n.${DOMAIN}/healthz'             # n8n (router sans lan-admin limité à /healthz) : décommenter une fois la stack lancée

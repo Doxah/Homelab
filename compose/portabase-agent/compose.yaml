@@ -54,6 +54,7 @@ services:
       - ../jellyfin/config:/sources/jellyfin:ro
       - ../immich/data/db-dumps:/sources/immich:ro
       - ../homeassistant/data:/sources/homeassistant:ro
+      - ../n8n/data:/sources/n8n:ro
 
 volumes:
   arcane-data:

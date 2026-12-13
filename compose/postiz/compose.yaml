@@ -61,7 +61,7 @@ services:
       TEMPORAL_ADDRESS: temporal:7233
       IS_GENERAL: "true"                           # obligatoire pour l'auto-hébergement
       RUN_CRON: "true"
-      DISABLE_REGISTRATION: "false"                # passer à "true" une fois le compte créé (voir README)
+      DISABLE_REGISTRATION: "true"                # passer à "true" une fois le compte créé (voir README)
       API_LIMIT: "30"
       NX_ADD_PLUGINS: "false"
       # --- Chiffrement des jetons des réseaux connectés dans la base (AES-256-GCM, depuis v2.26) ---

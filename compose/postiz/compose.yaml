@@ -226,8 +226,11 @@ services:
     <<: *durcissement
     image: elasticsearch:7.17.27                   # version du compose officiel (visibilité Temporal)
     container_name: postiz-temporal-es
-    # Utilisateur elasticsearch (1000) de l'image ; pas de read_only (config et logs écrits au démarrage)
-    mem_limit: 1g                                  # tas Java 256 Mo + hors tas
+    # Pas de read_only (config et logs écrits au démarrage)
+    # Lancé directement en 1000:0 (utilisateur elasticsearch) : sans `user:`, l'entrypoint démarre en root puis fait
+    # un chroot, refusé par cap_drop ALL (« chroot: cannot change root directory »).
+    user: "1000:0"
+    mem_limit: 1g                                 # tas Java 256 Mo + hors tas
     cpus: 1.0
     pids_limit: 500
     environment:

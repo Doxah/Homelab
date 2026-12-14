@@ -78,7 +78,7 @@
             {
               "id": "a8",
               "name": "notion_page_bob",
-              "value": "<URL de la page Notion de Bob>",
+              "value": "<URL de la page Notion de Bob (notion.so ou app.notion.com)>",
               "type": "string"
             }
           ]
@@ -324,8 +324,8 @@
         "operation": "getAll",
         "blockId": {
           "__rl": true,
-          "value": "={{ $('Réglages').first().json.notion_page_bob }}",
-          "mode": "url"
+          "value": "={{ ($('Réglages').first().json.notion_page_bob.replace(/-/g, '').match(/[0-9a-f]{32}/i) || [''])[0] }}",
+          "mode": "id"
         },
         "returnAll": true,
         "fetchNestedBlocks": true,

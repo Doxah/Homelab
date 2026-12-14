@@ -169,7 +169,24 @@ function checkVideo(dir) {
   const { width, height } = probe.streams[0];
   if (width !== 1080 || height !== 1920) throw new Error(`résolution ${width}x${height}, attendu 1080x1920`);
   const caption = fs.existsSync(path.join(dir, 'caption.txt')) ? fs.readFileSync(path.join(dir, 'caption.txt'), 'utf8').slice(0, 2200) : null;
-  return { video_path: mp4, video_duration_s: Number(Number(probe.format.duration).toFixed(1)), caption };
+  const duration = Number(probe.format.duration);
+  return { video_path: mp4, video_duration_s: Number(duration.toFixed(1)), caption, discord_video: discordCopy(dir, mp4, duration) };
+}
+
+// Copie d'aperçu pour Discord (bot : 10 Mo par fichier). out.mp4 reste intact pour la publication.
+const DISCORD_MAX = 9.5e6;
+function discordCopy(dir, mp4, duration) {
+  const out = path.join(dir, 'discord.mp4');
+  if (fs.statSync(mp4).size <= DISCORD_MAX) { fs.copyFileSync(mp4, out); return true; }
+  const kbps = Math.floor((8.5e6 * 8) / duration / 1000) - 96;   // vise ~8,5 Mo, audio 96 kb/s compris
+  try {
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', mp4, '-vf', 'scale=720:-2', '-c:v', 'libx264', '-preset', 'medium',
+      '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`, '-c:a', 'aac', '-b:a', '96k',
+      '-movflags', '+faststart', out], { timeout: 600_000 });
+  } catch { return false; }
+  if (fs.statSync(out).size <= DISCORD_MAX) return true;
+  fs.rmSync(out);
+  return false;
 }
 
 function checkThemes(dir) {
@@ -199,6 +216,13 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && url.pathname === '/jobs') {
     const list = [...jobs.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50);
     return send(res, 200, list);
+  }
+  const v = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})\/discord\.mp4$/);
+  if (req.method === 'GET' && v && jobs.has(v[1])) {
+    const f = path.join(DATA, v[1], 'discord.mp4');
+    if (!fs.existsSync(f)) return send(res, 404, { error: 'pas de version Discord' });
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': fs.statSync(f).size });
+    return fs.createReadStream(f).pipe(res);
   }
   const m = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})$/);
   if (req.method === 'GET' && m) {

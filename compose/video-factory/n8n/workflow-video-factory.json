@@ -41,15 +41,15 @@
             },
             {
               "id": "a2",
-              "name": "ntfy_url",
-              "value": "https://ntfy.<DOMAIN>",
+              "name": "discord_channel_id",
+              "value": "<ID du salon Discord>",
               "type": "string"
             },
             {
               "id": "a3",
-              "name": "ntfy_topic",
-              "value": "homelab-n8n",
-              "type": "string"
+              "name": "attente_choix_min",
+              "value": 240,
+              "type": "number"
             },
             {
               "id": "a4",
@@ -220,8 +220,8 @@
       }
     },
     {
-      "id": "bf61d264-23c5-5a61-8ec1-872612e58d1b",
-      "name": "Notifier les thèmes",
+      "id": "aad57516-4b29-50d4-a130-417175d77302",
+      "name": "Discord : thèmes",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -230,7 +230,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "url": "=https://discord.com/api/v10/channels/{{ $('Réglages').first().json.discord_channel_id }}/messages",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -238,18 +238,18 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '🎬 10 thèmes du jour : choisis tes ' + $('Réglages').first().json.nb_videos + ' vidéos', message: $json.themes.map((t, i) => (i + 1) + '. ' + t.title).join('\\n') + '\\n\\nTouche la notification pour choisir. Sans réponse avant 12h, les ' + $('Réglages').first().json.nb_videos + ' premiers sont générés.', click: $execution.resumeFormUrl, tags: [\"clapper\"] }) }}"
+        "jsonBody": "={{ JSON.stringify({ content: '🎬 **Thèmes du jour** : réponds dans ce salon avec ' + $('Réglages').first().json.nb_videos + ' lignes, une par vidéo.', embeds: [{ color: 0x8e2de2, description: $json.themes.map((t, i) => '**' + (i + 1) + '. ' + t.title + '**\\n' + String(t.angle).slice(0, 220)).join('\\n\\n').slice(0, 4000), footer: { text: 'Exemples : « 3 » · « 3 make it funny » · ton propre sujet. Sans réponse sous ' + Math.round($('Réglages').first().json.attente_choix_min / 60) + ' h : les ' + $('Réglages').first().json.nb_videos + ' premiers.' } }] }) }}"
       },
       "credentials": {
         "httpHeaderAuth": {
           "id": "",
-          "name": "ntfy n8n"
+          "name": "Discord bot"
         }
       }
     },
     {
-      "id": "c634844d-04da-595a-b04f-5c8f55b6994a",
-      "name": "Erreur thèmes",
+      "id": "582ea6e9-c923-58bf-aa8d-b725a9488c74",
+      "name": "Discord : erreur thèmes",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -258,7 +258,7 @@
       ],
       "parameters": {
         "method": "POST",
-        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "url": "=https://discord.com/api/v10/channels/{{ $('Réglages').first().json.discord_channel_id }}/messages",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -266,18 +266,18 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '❌ Thèmes du jour : échec', message: ($json.error || 'statut : ' + $json.status) + '\\nDétails : compose/video-factory/videos/' + $json.id + '/', tags: [\"warning\"] }) }}"
+        "jsonBody": "={{ JSON.stringify({ content: '❌ **Thèmes du jour : échec**\\n' + ($json.error || 'statut : ' + $json.status) + '\\nDétails : `compose/video-factory/videos/' + $json.id + '/`' }) }}"
       },
       "credentials": {
         "httpHeaderAuth": {
           "id": "",
-          "name": "ntfy n8n"
+          "name": "Discord bot"
         }
       }
     },
     {
-      "id": "cda564f6-aca7-5164-ae63-e79a257e764b",
-      "name": "Choisir les thèmes",
+      "id": "1e3ef075-31cb-59bf-9620-9536abcbf9e0",
+      "name": "Attendre une réponse",
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
@@ -285,15 +285,79 @@
         200
       ],
       "parameters": {
-        "resume": "form",
-        "formTitle": "Vidéos TikTok du jour",
-        "formDescription": "={{ $('Statut des thèmes').last().json.themes.map((t, i) => (i + 1) + '. ' + t.title + ' — ' + t.angle).join('\\n') }}",
-        "defineForm": "json",
-        "jsonOutput": "={{ JSON.stringify(Array.from({ length: $('Réglages').first().json.nb_videos }, (_, i) => [\n  { fieldLabel: 'Vidéo ' + (i + 1), fieldType: 'dropdown', requiredField: true,\n    fieldOptions: { values: $('Statut des thèmes').last().json.themes.map((t, n) => ({ option: (n + 1) + '. ' + t.title })).concat([{ option: 'Thème libre' }]) } },\n  { fieldLabel: 'Consigne vidéo ' + (i + 1), fieldType: 'textarea', requiredField: false,\n    placeholder: 'Facultatif : angle, ton, public… ou ton propre thème si « Thème libre »' }\n]).flat()) }}",
-        "limitWaitTime": true,
-        "limitType": "afterTimeInterval",
-        "resumeAmount": 4,
-        "resumeUnit": "hours",
+        "amount": 60,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "896dcab0-d3c5-54be-9ed7-af7e83b188ed",
+      "name": "Messages du salon",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://discord.com/api/v10/channels/{{ $('Réglages').first().json.discord_channel_id }}/messages?after={{ $('Discord : thèmes').first().json.id }}&limit=50",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Discord bot"
+        }
+      }
+    },
+    {
+      "id": "1a149328-720b-58cd-adc2-04c41963eeeb",
+      "name": "Réponse reçue ?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Messages humains postés après la liste des thèmes, du plus ancien au plus récent.\nconst msgs = $input.all().map(i => i.json).filter(m => m.id && m.author && !m.author.bot)\n  .sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));\nconst text = msgs.map(m => m.content || '').join('\\n').trim();\n// Message présent mais vide : le bot n'a pas l'intent « Message Content » (portail Discord).\nconst intent_manquant = msgs.length > 0 && !text;\nreturn [{ json: { fini: msgs.length > 0 || $runIndex >= $('Réglages').first().json.attente_choix_min, text, intent_manquant } }];"
+      }
+    },
+    {
+      "id": "1320e9f3-1dac-5a9b-8449-3695535b5896",
+      "name": "Choix fait ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "0067b4db-ed66-5ec9-8f33-25ccb83cc2b0",
+              "leftValue": "={{ $json.fini }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
       }
     },
@@ -303,11 +367,40 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1980,
+        2640,
         200
       ],
       "parameters": {
-        "jsCode": "// Sans réponse au formulaire (délai dépassé), on prend les N premiers thèmes.\nconst cfg = $('Réglages').first().json;\nconst themes = $('Statut des thèmes').last().json.themes;\nconst f = $input.first().json;\nconst out = [];\nfor (let i = 1; i <= cfg.nb_videos; i++) {\n  const choix = f['Vidéo ' + i];\n  const note = String(f['Consigne vidéo ' + i] || '').trim();\n  let brief;\n  if (choix === 'Thème libre') {\n    if (!note) continue;                       // thème libre sans texte : vidéo ignorée\n    brief = note;\n  } else {\n    const t = themes[(choix ? parseInt(choix, 10) : i) - 1] || themes[i - 1];\n    if (!t) continue;\n    brief = t.title + '\\nAngle : ' + t.angle + (note ? '\\nConsigne : ' + note : '');\n  }\n  out.push({ json: { brief: brief.slice(0, 2000), duration_s: cfg.duree_s, lang: cfg.langue } });\n}\nreturn out;"
+        "jsCode": "// Une ligne par vidéo : « 3 », « 3 make it funny » (thème 3 + consigne) ou un sujet libre.\n// Lignes manquantes : complétées avec les premiers thèmes non choisis.\nconst cfg = $('Réglages').first().json;\nconst themes = $('Statut des thèmes').last().json.themes;\nconst lines = String($input.first().json.text || '').split('\\n').map(l => l.trim()).filter(Boolean)\n  .filter(l => !/^(ok|go|default|défaut)$/i.test(l));\nconst pris = new Set(), briefs = [];\nfor (const l of lines.slice(0, cfg.nb_videos)) {\n  const m = l.match(/^#?(\\d{1,2})(?:\\b|$)[\\s.,:;)\\-]*(.*)$/);\n  const t = m && themes[Number(m[1]) - 1];\n  if (t) { pris.add(t); briefs.push(t.title + '\\nAngle: ' + t.angle + (m[2] ? '\\nInstructions: ' + m[2] : '')); }\n  else briefs.push(l);\n}\nfor (const t of themes) {\n  if (briefs.length >= cfg.nb_videos) break;\n  if (!pris.has(t)) { pris.add(t); briefs.push(t.title + '\\nAngle: ' + t.angle); }\n}\nreturn briefs.map(brief => ({ json: { brief: brief.slice(0, 2000), duration_s: cfg.duree_s, lang: cfg.langue } }));"
+      }
+    },
+    {
+      "id": "3ddd3c5c-69ce-5581-af59-67323c5d6f67",
+      "name": "Discord : c'est parti",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/channels/{{ $('Réglages').first().json.discord_channel_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: ($('Réponse reçue ?').last().json.intent_manquant ? '⚠️ Je ne peux pas lire ta réponse : active *Message Content Intent* du bot (portail Discord). Thèmes par défaut.\\n' : '') + '✅ **C\\'est parti** :\\n' + $('Préparer les briefs').all().map((i, n) => (n + 1) + '. ' + i.json.brief.split('\\n')[0]).join('\\n') + '\\nRéponse ici dans ~' + 13 * $('Préparer les briefs').all().length + ' min.' }) }}"
+      },
+      "executeOnce": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Discord bot"
+        }
       }
     },
     {
@@ -316,8 +409,8 @@
       "type": "n8n-nodes-base.notion",
       "typeVersion": 2.2,
       "position": [
-        2090,
-        420
+        2860,
+        200
       ],
       "parameters": {
         "resource": "block",
@@ -331,15 +424,15 @@
         "fetchNestedBlocks": true,
         "simplifyOutput": true
       },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
       "credentials": {
         "notionApi": {
           "id": "",
           "name": "Notion Bob"
         }
-      },
-      "executeOnce": true,
-      "alwaysOutputData": true,
-      "onError": "continueRegularOutput"
+      }
     },
     {
       "id": "4b789bc5-c689-5552-88d8-34193f7bff8b",
@@ -347,8 +440,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2310,
-        420
+        3080,
+        200
       ],
       "parameters": {
         "jsCode": "// Texte de la page Notion (blocs simplifiés ou bruts). Notion indisponible : fiche vide, le worker se fie aux images.\nconst text = $('Fiche de Bob (Notion)').all().map(i => i.json)\n  .map(b => b.content ?? ((b[b.type] || {}).rich_text || []).map(t => t.plain_text).join(''))\n  .filter(t => typeof t === 'string' && t.trim()).join('\\n');\nreturn $('Préparer les briefs').all().map(i => ({ json: { ...i.json, character: text.slice(0, 20000) } }));"
@@ -360,7 +453,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2200,
+        3300,
         200
       ],
       "parameters": {
@@ -388,7 +481,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2420,
+        3520,
         200
       ],
       "parameters": {
@@ -401,7 +494,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        2640,
+        3740,
         200
       ],
       "parameters": {
@@ -415,7 +508,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2860,
+        3960,
         200
       ],
       "parameters": {
@@ -440,7 +533,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3080,
+        4180,
         200
       ],
       "parameters": {
@@ -453,7 +546,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        3300,
+        4400,
         200
       ],
       "parameters": {
@@ -486,7 +579,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3520,
+        4620,
         200
       ],
       "parameters": {
@@ -499,7 +592,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        3740,
+        4840,
         200
       ],
       "parameters": {
@@ -527,45 +620,124 @@
       }
     },
     {
-      "id": "3e472aae-991e-557f-b1fe-1d0097cedda7",
-      "name": "Notifier la vidéo",
+      "id": "b6bf9bce-7f4c-5987-ba46-9045abe85720",
+      "name": "Télécharger l'aperçu",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3960,
+        5060,
         100
       ],
       "parameters": {
-        "method": "POST",
-        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "method": "GET",
+        "url": "={{ $('Réglages').first().json.worker_url }}/jobs/{{ $json.id }}/discord.mp4",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
-          "timeout": 30000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '✅ Vidéo prête (' + $json.video_duration_s + ' s)', message: ($json.caption || '(pas de caption.txt)') + '\\n\\n📁 compose/video-factory/videos/' + $json.id + '/out.mp4', tags: [\"white_check_mark\"] }) }}"
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
       },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
       "credentials": {
         "httpHeaderAuth": {
           "id": "",
-          "name": "ntfy n8n"
+          "name": "Video factory worker"
         }
       }
     },
     {
-      "id": "bc938c56-1574-5cc1-9cfb-b7b73f6b76ab",
-      "name": "Erreur vidéo",
+      "id": "72aa47e5-6b28-56cf-b7bd-4ee2039671f0",
+      "name": "Aperçu disponible ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        5280,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "1b6dc107-9eba-5aad-a896-bb5c44c18c0b",
+              "leftValue": "={{ !!$binary.data }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "734b692f-4ba5-5cc2-b34c-cef3322120c9",
+      "name": "Discord : vidéo",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3960,
-        300
+        5500,
+        0
       ],
       "parameters": {
         "method": "POST",
-        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "url": "=https://discord.com/api/v10/channels/{{ $('Réglages').first().json.discord_channel_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formData",
+              "name": "payload_json",
+              "value": "={{ JSON.stringify({ content: (j => '✅ **Vidéo prête** (' + j.video_duration_s + ' s) : ' + String(j.brief).split('\\n')[0] + '\\n\\n' + (j.caption || '(pas de caption.txt)') + '\\n\\n📁 Original 1080p : `compose/video-factory/videos/' + j.id + '/out.mp4`')($('Vidéo OK ?').item.json) }) }}"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "files[0]",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Discord bot"
+        }
+      }
+    },
+    {
+      "id": "1002e119-a22f-5270-bf09-968ad27cf466",
+      "name": "Discord : vidéo sans aperçu",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5500,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/channels/{{ $('Réglages').first().json.discord_channel_id }}/messages",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -573,12 +745,40 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '❌ Vidéo en échec', message: ($json.error || 'statut : ' + $json.status) + '\\nBrief : ' + String($json.brief || '').split('\\n')[0] + '\\nDétails : compose/video-factory/videos/' + $json.id + '/job.json', tags: [\"warning\"] }) }}"
+        "jsonBody": "={{ JSON.stringify({ content: (j => '✅ **Vidéo prête** (' + j.video_duration_s + ' s) : ' + String(j.brief).split('\\n')[0] + '\\n\\n' + (j.caption || '(pas de caption.txt)') + '\\n\\n📁 Original 1080p : `compose/video-factory/videos/' + j.id + '/out.mp4`')($('Vidéo OK ?').item.json) + '\\n(aperçu trop lourd pour Discord)' }) }}"
       },
       "credentials": {
         "httpHeaderAuth": {
           "id": "",
-          "name": "ntfy n8n"
+          "name": "Discord bot"
+        }
+      }
+    },
+    {
+      "id": "23077599-7016-59a8-9510-b0af49100eab",
+      "name": "Discord : erreur vidéo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5060,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://discord.com/api/v10/channels/{{ $('Réglages').first().json.discord_channel_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: '❌ **Vidéo en échec** : ' + String($json.brief || '').split('\\n')[0] + '\\n' + ($json.error || 'statut : ' + $json.status) + '\\nDétails : `compose/video-factory/videos/' + $json.id + '/job.json`' }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Discord bot"
         }
       }
     }
@@ -661,36 +861,76 @@
       "main": [
         [
           {
-            "node": "Notifier les thèmes",
+            "node": "Discord : thèmes",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Erreur thèmes",
+            "node": "Discord : erreur thèmes",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Notifier les thèmes": {
+    "Discord : thèmes": {
       "main": [
         [
           {
-            "node": "Choisir les thèmes",
+            "node": "Attendre une réponse",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Choisir les thèmes": {
+    "Attendre une réponse": {
+      "main": [
+        [
+          {
+            "node": "Messages du salon",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Messages du salon": {
+      "main": [
+        [
+          {
+            "node": "Réponse reçue ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Réponse reçue ?": {
+      "main": [
+        [
+          {
+            "node": "Choix fait ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choix fait ?": {
       "main": [
         [
           {
             "node": "Préparer les briefs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Attendre une réponse",
             "type": "main",
             "index": 0
           }
@@ -700,6 +940,11 @@
     "Préparer les briefs": {
       "main": [
         [
+          {
+            "node": "Discord : c'est parti",
+            "type": "main",
+            "index": 0
+          },
           {
             "node": "Fiche de Bob (Notion)",
             "type": "main",
@@ -818,14 +1063,43 @@
       "main": [
         [
           {
-            "node": "Notifier la vidéo",
+            "node": "Télécharger l'aperçu",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Erreur vidéo",
+            "node": "Discord : erreur vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Télécharger l'aperçu": {
+      "main": [
+        [
+          {
+            "node": "Aperçu disponible ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aperçu disponible ?": {
+      "main": [
+        [
+          {
+            "node": "Discord : vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Discord : vidéo sans aperçu",
             "type": "main",
             "index": 0
           }

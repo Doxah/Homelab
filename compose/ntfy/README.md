@@ -46,6 +46,7 @@ Depuis le 20/10 à 10:12                              ← à la résolution : «
 | `eliot` (au choix) | `admin` | tout | appli du téléphone, interface web |
 | `alertmanager` | `user` | écriture seule sur `homelab-alertes` | Alertmanager (token) |
 | `scripts` | `user` | écriture seule sur `homelab-*` | scripts de sauvegarde (token) |
+| `n8n` | `user` | écriture seule sur `homelab-n8n` | workflows n8n, dont video-factory (token, credential n8n « ntfy n8n ») |
 
 ## Secrets (`secrets.sops.env`, chiffré)
 Livré **pré-rempli** avec une ligne commentée par variable : `sops compose/ntfy/secrets.sops.env`, décommenter, remplacer.
@@ -53,8 +54,8 @@ Pas de guillemets autour des valeurs.
 
 | Variable | Contenu |
 |---|---|
-| `NTFY_AUTH_USERS` | `eliot:<hash>:admin,alertmanager:<hash>:user,scripts:<hash>:user` (séparés par des virgules) |
-| `NTFY_AUTH_TOKENS` | `alertmanager:<token>:Alertmanager,scripts:<token>:Scripts` |
+| `NTFY_AUTH_USERS` | `eliot:<hash>:admin,alertmanager:<hash>:user,scripts:<hash>:user,n8n:<hash>:user` (séparés par des virgules) |
+| `NTFY_AUTH_TOKENS` | `alertmanager:<token>:Alertmanager,scripts:<token>:Scripts,n8n:<token>:n8n` |
 
 Générer les valeurs sur le Mini PC (rien n'est écrit sur le disque) :
 ```bash

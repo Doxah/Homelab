@@ -1,0 +1,769 @@
+{
+  "name": "Video factory : thèmes du jour + 2 vidéos TikTok",
+  "nodes": [
+    {
+      "id": "6d58151a-7cec-5dca-8b09-97fd7a879027",
+      "name": "Chaque jour 8h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "784e1cbc-5b94-53b5-8f41-c09c8b6388a9",
+      "name": "Réglages",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "worker_url",
+              "value": "http://video-factory-worker:3000",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "ntfy_url",
+              "value": "https://ntfy.<DOMAIN>",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "ntfy_topic",
+              "value": "homelab-n8n",
+              "type": "string"
+            },
+            {
+              "id": "a4",
+              "name": "nb_videos",
+              "value": 2,
+              "type": "number"
+            },
+            {
+              "id": "a5",
+              "name": "duree_s",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "a6",
+              "name": "langue",
+              "value": "fr",
+              "type": "string"
+            },
+            {
+              "id": "a7",
+              "name": "orientation",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "82a7856a-a3bc-5fb1-832b-f3220b9a5934",
+      "name": "Demander 10 thèmes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Réglages').first().json.worker_url }}/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: 'themes', brief: $('Réglages').first().json.orientation, lang: $('Réglages').first().json.langue }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Video factory worker"
+        }
+      }
+    },
+    {
+      "id": "500b334e-3556-5ce4-9e7b-43be8d4798d1",
+      "name": "Attendre les thèmes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "79c7d105-4377-5260-b68c-10f1df9cf78e",
+      "name": "Statut des thèmes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Réglages').first().json.worker_url }}/jobs/{{ $('Demander 10 thèmes').first().json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Video factory worker"
+        }
+      }
+    },
+    {
+      "id": "225c6561-ee31-58bd-8dbf-a99b0db5a2fc",
+      "name": "Thèmes terminés ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "343d2496-ea27-5aac-957b-cd6d7b0bb7cc",
+              "leftValue": "={{ !['queued','running'].includes($json.status) || $runIndex >= 60 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "35d3910a-d6cc-5fa7-a1b8-ae95beea1199",
+      "name": "Thèmes OK ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "ed1932c5-b351-5eab-8e67-f052d530bee3",
+              "leftValue": "={{ $json.status === 'done' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bf61d264-23c5-5a61-8ec1-872612e58d1b",
+      "name": "Notifier les thèmes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '🎬 10 thèmes du jour : choisis tes ' + $('Réglages').first().json.nb_videos + ' vidéos', message: $json.themes.map((t, i) => (i + 1) + '. ' + t.title).join('\\n') + '\\n\\nTouche la notification pour choisir. Sans réponse avant 12h, les ' + $('Réglages').first().json.nb_videos + ' premiers sont générés.', click: $execution.resumeFormUrl, tags: [\"clapper\"] }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ntfy n8n"
+        }
+      }
+    },
+    {
+      "id": "c634844d-04da-595a-b04f-5c8f55b6994a",
+      "name": "Erreur thèmes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '❌ Thèmes du jour : échec', message: ($json.error || 'statut : ' + $json.status) + '\\nDétails : compose/video-factory/videos/' + $json.id + '/', tags: [\"warning\"] }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ntfy n8n"
+        }
+      }
+    },
+    {
+      "id": "cda564f6-aca7-5164-ae63-e79a257e764b",
+      "name": "Choisir les thèmes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        200
+      ],
+      "parameters": {
+        "resume": "form",
+        "formTitle": "Vidéos TikTok du jour",
+        "formDescription": "={{ $('Statut des thèmes').last().json.themes.map((t, i) => (i + 1) + '. ' + t.title + ' — ' + t.angle).join('\\n') }}",
+        "defineForm": "json",
+        "jsonOutput": "={{ JSON.stringify(Array.from({ length: $('Réglages').first().json.nb_videos }, (_, i) => [\n  { fieldLabel: 'Vidéo ' + (i + 1), fieldType: 'dropdown', requiredField: true,\n    fieldOptions: { values: $('Statut des thèmes').last().json.themes.map((t, n) => ({ option: (n + 1) + '. ' + t.title })).concat([{ option: 'Thème libre' }]) } },\n  { fieldLabel: 'Consigne vidéo ' + (i + 1), fieldType: 'textarea', requiredField: false,\n    placeholder: 'Facultatif : angle, ton, public… ou ton propre thème si « Thème libre »' }\n]).flat()) }}",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 4,
+        "resumeUnit": "hours",
+        "options": {}
+      }
+    },
+    {
+      "id": "a5b05946-59e9-5e7b-bb7e-b1a4766e3292",
+      "name": "Préparer les briefs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Sans réponse au formulaire (délai dépassé), on prend les N premiers thèmes.\nconst cfg = $('Réglages').first().json;\nconst themes = $('Statut des thèmes').last().json.themes;\nconst f = $input.first().json;\nconst out = [];\nfor (let i = 1; i <= cfg.nb_videos; i++) {\n  const choix = f['Vidéo ' + i];\n  const note = String(f['Consigne vidéo ' + i] || '').trim();\n  let brief;\n  if (choix === 'Thème libre') {\n    if (!note) continue;                       // thème libre sans texte : vidéo ignorée\n    brief = note;\n  } else {\n    const t = themes[(choix ? parseInt(choix, 10) : i) - 1] || themes[i - 1];\n    if (!t) continue;\n    brief = t.title + '\\nAngle : ' + t.angle + (note ? '\\nConsigne : ' + note : '');\n  }\n  out.push({ json: { brief: brief.slice(0, 2000), duration_s: cfg.duree_s, lang: cfg.langue } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "c348b38e-0aa0-5766-8f28-70254112955f",
+      "name": "Lancer les vidéos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Réglages').first().json.worker_url }}/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ brief: $json.brief, duration_s: $json.duration_s, lang: $json.lang }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Video factory worker"
+        }
+      }
+    },
+    {
+      "id": "242b1b4f-176a-5ac0-9f8b-1bb3f7a3c231",
+      "name": "Regrouper",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: { ids: $input.all().map(i => i.json.id) } }];"
+      }
+    },
+    {
+      "id": "2b157b05-dac5-5dbf-af2c-376caffc7371",
+      "name": "Attendre les vidéos",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        200
+      ],
+      "parameters": {
+        "amount": 60,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "4f2a1da5-b206-55c0-9397-fc85337898c9",
+      "name": "Liste des jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Réglages').first().json.worker_url }}/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Video factory worker"
+        }
+      }
+    },
+    {
+      "id": "c9da26c2-4f0a-5ff4-af9e-5575cbd97610",
+      "name": "Vidéos terminées ?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Le worker renvoie ses 50 derniers jobs ; on suit ceux lancés par cette exécution. 90 tours de 60 s maximum.\nconst ids = $('Regrouper').first().json.ids;\nconst all = $input.all().map(i => i.json);\nconst jobs = ids.map(id => all.find(j => j.id === id) || { id, status: 'error', error: 'job introuvable' });\nconst fini = jobs.every(j => !['queued', 'running'].includes(j.status));\nreturn [{ json: { fini: fini || $runIndex >= 90, jobs } }];"
+      }
+    },
+    {
+      "id": "9d12d20c-e495-5c57-a4b7-2ae519faa260",
+      "name": "Toutes finies ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "dcf2d6d0-63b8-5ead-ae65-a0175c235bf7",
+              "leftValue": "={{ $json.fini }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "13bc1811-2df6-5161-89dc-62cf1434599f",
+      "name": "Un message par vidéo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.jobs.map(j => ({ json: j }));"
+      }
+    },
+    {
+      "id": "f1ce5638-c3f7-564e-ae38-15770bee3a88",
+      "name": "Vidéo OK ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "b98c7908-fe52-59ce-a2e8-056a35417aa1",
+              "leftValue": "={{ $json.status === 'done' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3e472aae-991e-557f-b1fe-1d0097cedda7",
+      "name": "Notifier la vidéo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3960,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '✅ Vidéo prête (' + $json.video_duration_s + ' s)', message: ($json.caption || '(pas de caption.txt)') + '\\n\\n📁 compose/video-factory/videos/' + $json.id + '/out.mp4', tags: [\"white_check_mark\"] }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ntfy n8n"
+        }
+      }
+    },
+    {
+      "id": "bc938c56-1574-5cc1-9cfb-b7b73f6b76ab",
+      "name": "Erreur vidéo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3960,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Réglages').first().json.ntfy_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $('Réglages').first().json.ntfy_topic, title: '❌ Vidéo en échec', message: ($json.error || 'statut : ' + $json.status) + '\\nBrief : ' + String($json.brief || '').split('\\n')[0] + '\\nDétails : compose/video-factory/videos/' + $json.id + '/job.json', tags: [\"warning\"] }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "ntfy n8n"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Chaque jour 8h": {
+      "main": [
+        [
+          {
+            "node": "Réglages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Réglages": {
+      "main": [
+        [
+          {
+            "node": "Demander 10 thèmes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demander 10 thèmes": {
+      "main": [
+        [
+          {
+            "node": "Attendre les thèmes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attendre les thèmes": {
+      "main": [
+        [
+          {
+            "node": "Statut des thèmes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Statut des thèmes": {
+      "main": [
+        [
+          {
+            "node": "Thèmes terminés ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Thèmes terminés ?": {
+      "main": [
+        [
+          {
+            "node": "Thèmes OK ?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Attendre les thèmes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Thèmes OK ?": {
+      "main": [
+        [
+          {
+            "node": "Notifier les thèmes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Erreur thèmes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notifier les thèmes": {
+      "main": [
+        [
+          {
+            "node": "Choisir les thèmes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choisir les thèmes": {
+      "main": [
+        [
+          {
+            "node": "Préparer les briefs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer les briefs": {
+      "main": [
+        [
+          {
+            "node": "Lancer les vidéos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lancer les vidéos": {
+      "main": [
+        [
+          {
+            "node": "Regrouper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Regrouper": {
+      "main": [
+        [
+          {
+            "node": "Attendre les vidéos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attendre les vidéos": {
+      "main": [
+        [
+          {
+            "node": "Liste des jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Liste des jobs": {
+      "main": [
+        [
+          {
+            "node": "Vidéos terminées ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vidéos terminées ?": {
+      "main": [
+        [
+          {
+            "node": "Toutes finies ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Toutes finies ?": {
+      "main": [
+        [
+          {
+            "node": "Un message par vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Attendre les vidéos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Un message par vidéo": {
+      "main": [
+        [
+          {
+            "node": "Vidéo OK ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vidéo OK ?": {
+      "main": [
+        [
+          {
+            "node": "Notifier la vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Erreur vidéo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris"
+  },
+  "active": false
+}

@@ -31,7 +31,9 @@ services:
     cpus: 2.0
     pids_limit: 500                            # task runner (nœud Code) = processus enfants
 
-    networks: [proxy]                          # Traefik + accès Internet (API appelées par les workflows)
+    networks:
+      - proxy                                  # Traefik + accès Internet (API appelées par les workflows)
+      - video-factory                          # worker de la stack video-factory (http://video-factory-worker:3000)
     labels:
       traefik.enable: "true"
       traefik.http.routers.n8n.rule: Host(`n8n.${DOMAIN:?secret manquant}`)
@@ -67,7 +69,8 @@ services:
       # SSRF : les workflows ne peuvent pas joindre les IP privées (pfSense, NAS, socket-proxy…) ni localhost,
       # sauf les services du homelab appelés par leur nom, via Traefik (ntfy, Home Assistant, Immich…).
       N8N_SSRF_PROTECTION_ENABLED: "true"
-      N8N_SSRF_ALLOWED_HOSTNAMES: "*.${DOMAIN:?secret manquant}"
+      # video-factory-worker : worker vidéo, joint par son nom sur le réseau interne video-factory-n8n (voir compose/video-factory)
+      N8N_SSRF_ALLOWED_HOSTNAMES: "*.${DOMAIN:?secret manquant},video-factory-worker"
 
       # Historique des exécutions : 7 jours (défaut 14) pour garder une base légère
       EXECUTIONS_DATA_PRUNE: "true"
@@ -87,3 +90,6 @@ services:
 networks:
   proxy:
     external: true                             # créé par la stack traefik
+  video-factory:
+    name: video-factory-n8n                    # créé ici (n8n démarre seul) ; la stack video-factory s'y rattache
+    internal: true                             # pas d'Internet : seulement n8n <-> worker

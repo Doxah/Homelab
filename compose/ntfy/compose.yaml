@@ -46,7 +46,7 @@ services:
       NTFY_AUTH_USERS: ${NTFY_AUTH_USERS:?secret manquant}
       NTFY_AUTH_TOKENS: ${NTFY_AUTH_TOKENS:?secret manquant}
       # Droits (pas secrets) : <utilisateur>:<topic>:<rw|ro|wo>. Le compte admin lit tout, sans ligne ici.
-      NTFY_AUTH_ACCESS: alertmanager:homelab-alertes:wo,scripts:homelab-*:wo
+      NTFY_AUTH_ACCESS: alertmanager:homelab-alertes:wo,scripts:homelab-*:wo,n8n:homelab-n8n:wo
       # iPhone : décommenter pour les notifications instantanées (ntfy.sh ne reçoit que l'identifiant du message)
       # NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
 

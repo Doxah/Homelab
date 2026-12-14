@@ -1,0 +1,51 @@
+# video-factory : génère des vidéos TikTok verticales avec Claude Code (headless) + HyperFrames + voix Kokoro.
+# Orchestré par la stack n8n (workflow n8n/workflow-video-factory.json). Voir README.md.
+# Secrets : secrets.sops.env (CLAUDE_CODE_OAUTH_TOKEN, WORKER_TOKEN). Lancement : scripts/compose-up.sh video-factory
+# Prérequis : la stack n8n tourne (elle crée le réseau video-factory-n8n) et ./videos appartient à 1000:1000.
+services:
+  worker:
+    build: ./worker
+    image: video-factory-worker:1.0.0          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
+    container_name: video-factory-worker       # nom autorisé dans N8N_SSRF_ALLOWED_HOSTNAMES de la stack n8n
+    restart: unless-stopped
+
+    # --- Identité : jamais root ---
+    user: "1000:1000"                          # « node » de l'image
+
+    # --- Droits noyau ---
+    cap_drop: [ALL]                            # Chromium tourne sans son bac à sable (détecté par HyperFrames) : aucune capacité requise
+    security_opt:
+      - no-new-privileges:true
+
+    # --- Système de fichiers ---
+    # read_only: false (exception au modèle) : Claude Code écrit sa session dans ~/.claude, HyperFrames et Chromium
+    # écrivent leurs caches dans ~/.cache et /opt/hyperframes-cache. Seul ./videos est persistant.
+    read_only: false
+    shm_size: 1g                               # Chromium plante (« Aw, Snap » / crash du rendu) avec les 64 Mo par défaut
+
+    # --- Ressources : Jellyfin et Immich tournent sur le même hôte ---
+    mem_limit: 6g
+    cpus: 4.0
+    pids_limit: 1000                           # Chromium + FFmpeg + Claude Code
+
+    # --- Réseau : AUCUN port publié ---
+    # default : sortie Internet (api.anthropic.com, recherche web des thèmes)
+    # n8n : réseau interne partagé avec n8n seul, qui est le seul à pouvoir joindre le worker
+    networks: [default, n8n]
+
+    environment:
+      TZ: Europe/Paris
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?secret manquant}   # « claude setup-token », abonnement Pro
+      WORKER_TOKEN: ${WORKER_TOKEN:?secret manquant}                         # Bearer partagé avec n8n
+      JOB_TIMEOUT_MIN: "20"                    # timeout dur par job (agent + rendu)
+      RETENTION_DAYS: "30"                     # dossiers de jobs supprimés au-delà
+      TTS_VOICE: am_adam                       # Kokoro « Adam »
+      # ANTHROPIC_API_KEY ne doit JAMAIS apparaître ici : le conteneur refuse de démarrer si elle existe.
+
+    volumes:
+      - ./videos:/data/videos                  # un sous-dossier par job : job.json, claude.log, out.mp4, caption.txt
+
+networks:
+  n8n:
+    external: true
+    name: video-factory-n8n                    # créé par la stack n8n (internal: true)

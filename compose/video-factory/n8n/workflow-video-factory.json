@@ -60,19 +60,25 @@
             {
               "id": "a5",
               "name": "duree_s",
-              "value": 30,
+              "value": 65,
               "type": "number"
             },
             {
               "id": "a6",
               "name": "langue",
-              "value": "fr",
+              "value": "en",
               "type": "string"
             },
             {
               "id": "a7",
               "name": "orientation",
               "value": "",
+              "type": "string"
+            },
+            {
+              "id": "a8",
+              "name": "notion_page_bob",
+              "value": "<URL de la page Notion de Bob>",
               "type": "string"
             }
           ]
@@ -305,6 +311,50 @@
       }
     },
     {
+      "id": "69c5a7e5-88ef-5485-8f05-d19c2acccf9d",
+      "name": "Fiche de Bob (Notion)",
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        2090,
+        420
+      ],
+      "parameters": {
+        "resource": "block",
+        "operation": "getAll",
+        "blockId": {
+          "__rl": true,
+          "value": "={{ $('Réglages').first().json.notion_page_bob }}",
+          "mode": "url"
+        },
+        "returnAll": true,
+        "fetchNestedBlocks": true,
+        "simplifyOutput": true
+      },
+      "credentials": {
+        "notionApi": {
+          "id": "",
+          "name": "Notion Bob"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "4b789bc5-c689-5552-88d8-34193f7bff8b",
+      "name": "Ajouter la fiche de Bob",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2310,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// Texte de la page Notion (blocs simplifiés ou bruts). Notion indisponible : fiche vide, le worker se fie aux images.\nconst text = $('Fiche de Bob (Notion)').all().map(i => i.json)\n  .map(b => b.content ?? ((b[b.type] || {}).rich_text || []).map(t => t.plain_text).join(''))\n  .filter(t => typeof t === 'string' && t.trim()).join('\\n');\nreturn $('Préparer les briefs').all().map(i => ({ json: { ...i.json, character: text.slice(0, 20000) } }));"
+      }
+    },
+    {
       "id": "c348b38e-0aa0-5766-8f28-70254112955f",
       "name": "Lancer les vidéos",
       "type": "n8n-nodes-base.httpRequest",
@@ -323,7 +373,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ brief: $json.brief, duration_s: $json.duration_s, lang: $json.lang }) }}"
+        "jsonBody": "={{ JSON.stringify({ brief: $json.brief, duration_s: $json.duration_s, lang: $json.lang, character: $json.character }) }}"
       },
       "credentials": {
         "httpHeaderAuth": {
@@ -648,6 +698,28 @@
       ]
     },
     "Préparer les briefs": {
+      "main": [
+        [
+          {
+            "node": "Fiche de Bob (Notion)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fiche de Bob (Notion)": {
+      "main": [
+        [
+          {
+            "node": "Ajouter la fiche de Bob",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ajouter la fiche de Bob": {
       "main": [
         [
           {

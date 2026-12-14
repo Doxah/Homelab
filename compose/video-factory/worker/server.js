@@ -14,6 +14,7 @@ const TOKEN = process.env.WORKER_TOKEN || '';
 const TIMEOUT_MS = Number(process.env.JOB_TIMEOUT_MIN || 20) * 60_000;
 const RETENTION_DAYS = Number(process.env.RETENTION_DAYS || 30);
 const VOICE = process.env.TTS_VOICE || 'am_adam';
+const TEMPLATES = process.env.TEMPLATES_DIR || '/app/templates';   // personnage(s) : copié(s) dans assets/ de chaque job vidéo
 
 // Outils autorisés par type de job. Le job « themes » cherche sur le web mais ne lance aucune commande ;
 // le job « video » n'a pas le web et ne lance que la CLI HyperFrames figée dans l'image (pas npx : le lanceur
@@ -77,10 +78,12 @@ function validate(body) {
   const brief = body.brief ?? '';
   if (typeof brief !== 'string' || brief.length > 2000) return 'brief : texte de 2000 caractères maximum';
   if (kind === 'video' && !brief.trim()) return 'brief obligatoire pour une vidéo';
-  const d = body.duration_s ?? 30;
-  if (!Number.isInteger(d) || d < 5 || d > 60) return 'duration_s : entier entre 5 et 60';
+  const d = body.duration_s ?? 65;
+  if (!Number.isInteger(d) || d < 5 || d > 90) return 'duration_s : entier entre 5 et 90';
   if ((body.format ?? '9:16') !== '9:16') return 'format : seul "9:16" est pris en charge';
-  if (!LANGS[body.lang ?? 'fr']) return 'lang : "fr" ou "en"';
+  if (!LANGS[body.lang ?? 'en']) return 'lang : "en" ou "fr"';
+  const c = body.character ?? '';
+  if (typeof c !== 'string' || c.length > 20000) return 'character : texte de 20000 caractères maximum';
   return null;
 }
 
@@ -89,6 +92,7 @@ function buildPrompt(job) {
   const lang = LANGS[job.lang];
   const vars = {
     BRIEF: job.brief, DURATION: String(job.duration_s), FORMAT: job.format,
+    CHARACTER: job.character || '(fiche indisponible : se fier aux images de assets/character/)',
     LANG: lang.name, TTS_LANG: lang.tts, VOICE, DATE: job.created_at.slice(0, 10),
   };
   return fs.readFileSync(path.join(PROMPTS, KINDS[job.kind].prompt), 'utf8')
@@ -111,6 +115,9 @@ function run(job) {
   const dir = path.join(DATA, job.id);
   Object.assign(job, { status: 'running', started_at: now() });
   save(job);
+  if (job.kind === 'video' && fs.existsSync(TEMPLATES)) {
+    fs.cpSync(TEMPLATES, path.join(dir, 'assets', 'character'), { recursive: true });
+  }
 
   const log = fs.openSync(path.join(dir, 'claude.log'), 'a');
   // spawn avec un tableau d'arguments, sans shell : le brief ne peut rien injecter.
@@ -200,7 +207,7 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === 'POST' && url.pathname === '/jobs') {
     let raw = '';
-    req.on('data', (c) => { raw += c; if (raw.length > 10_000) req.destroy(); });
+    req.on('data', (c) => { raw += c; if (raw.length > 50_000) req.destroy(); });
     req.on('end', () => {
       let body;
       try { body = JSON.parse(raw); } catch { return send(res, 400, { error: 'JSON invalide' }); }
@@ -208,7 +215,8 @@ const server = http.createServer((req, res) => {
       if (err) return send(res, 400, { error: err });
       const job = {
         id: crypto.randomUUID(), kind: body.kind ?? 'video', status: 'queued', created_at: now(),
-        brief: body.brief ?? '', duration_s: body.duration_s ?? 30, format: '9:16', lang: body.lang ?? 'fr',
+        brief: body.brief ?? '', duration_s: body.duration_s ?? 65, format: '9:16', lang: body.lang ?? 'en',
+        character: body.character ?? '',
       };
       fs.mkdirSync(path.join(DATA, job.id));
       jobs.set(job.id, job);

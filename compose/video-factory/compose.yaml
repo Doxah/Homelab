@@ -37,13 +37,15 @@ services:
       TZ: Europe/Paris
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?secret manquant}   # « claude setup-token », abonnement Pro
       WORKER_TOKEN: ${WORKER_TOKEN:?secret manquant}                         # Bearer partagé avec n8n
-      JOB_TIMEOUT_MIN: "20"                    # timeout dur par job (agent + rendu)
+      JOB_TIMEOUT_MIN: "30"                    # timeout dur par job (agent + rendu d'une vidéo de ~65 s)
       RETENTION_DAYS: "30"                     # dossiers de jobs supprimés au-delà
-      TTS_VOICE: am_adam                       # Kokoro « Adam »
+      TTS_VOICE: am_adam                       # Kokoro « Adam » (voix anglaise américaine)
       # ANTHROPIC_API_KEY ne doit JAMAIS apparaître ici : le conteneur refuse de démarrer si elle existe.
 
     volumes:
       - ./videos:/data/videos                  # un sous-dossier par job : job.json, claude.log, out.mp4, caption.txt
+      - ./templates:/app/templates:ro          # images du présentateur (Bob), copiées dans assets/character/ de chaque job
+      - ./worker/prompts:/app/prompts:ro       # prompts modifiables sans reconstruire l'image (git pull suffit)
 
 networks:
   n8n:

@@ -3,8 +3,8 @@ Tu travailles seul, sans humain pour répondre : ne pose aucune question.
 # Mission
 
 Nous sommes le {{DATE}}. Propose **10 thèmes de vidéos TikTok** qui marchent en ce moment, pour une chaîne
-« faceless » (sans visage, ni images réelles) : vidéos de 20 à 60 s, faites uniquement de texte animé,
-de formes et d'illustrations générées, avec une voix off. Langue du public : **{{LANG}}**.
+« sans tournage » (ni personne filmée, ni images réelles) : vidéos d'environ 1 minute, présentées par un personnage cartoon (Bob), avec du texte animé,
+des formes et des illustrations générées, et une voix off. Langue du public : **{{LANG}}**.
 
 Orientation donnée pour aujourd'hui (peut être vide) :
 

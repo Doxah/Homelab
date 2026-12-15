@@ -34,6 +34,7 @@ const TASKS = {
   plan: { prompt: 'plan.md', tools: HF_TOOLS, after: afterPlan, label: 'Storyboard' },
   render: { prompt: 'render.md', tools: HF_TOOLS, after: afterRender, label: 'Rendu' },
   learn: { prompt: 'learn.md', tools: 'Read,Write', after: afterLearn, label: 'Leçons' },
+  publish: { prompt: 'publish.md', tools: HF_TOOLS, after: afterPublish, label: 'Kit de publication' },
 };
 const LANGS = { fr: { name: 'français', tts: 'fr-fr' }, en: { name: 'English', tts: 'en-us' } };
 
@@ -106,8 +107,8 @@ function next() {
 
 function fail(job, error, task = job.task) {
   console.error(`job ${job.id} (${task}) : ${error}`);
-  // Une leçon ratée ne casse pas la vidéo, qui reste livrée.
-  Object.assign(job, task === 'learn' ? { status: 'done' } : { status: 'error', error, finished_at: now() });
+  // Une leçon ou un kit raté ne casse pas la vidéo, qui reste livrée.
+  Object.assign(job, ['learn', 'publish'].includes(task) ? { status: 'done' } : { status: 'error', error, finished_at: now() });
   save(job);
   discord.send(CHANNEL, {
     content: `❌ **${TASKS[task] ? TASKS[task].label : 'Tâche'} en échec** : ${title(job) || 'thèmes du jour'}\n${error.slice(0, 1200)}\n` +
@@ -148,6 +149,8 @@ async function context(job, task) {
     RECENT: recentTopics(),
     ANSWERS: answersText(job),
     NOTES: (job.notes || []).map((n) => `- ${n}`).join('\n') || '(aucune)',
+    PUBLISH_NOTES: (job.publish_notes || []).map((n) => `- ${n}`).join('\n') || '(aucune)',
+    CAPTION: job.caption || '',
     REVISION: (job.revisions || []).at(-1) || '',
     VERSION: String((job.version || 0) + 1),
     REVIEW: `Note : ${review.note || '?'}/10\nCe qui marche : ${review.bien || '-'}\nCe qui ne marche pas : ${review.moins || '-'}\n` +
@@ -165,6 +168,7 @@ async function runTask(job, task) {
     if (fs.existsSync(SFX)) fs.cpSync(SFX, path.join(dir, 'assets', 'sfx'), { recursive: true });
     fs.rmSync(path.join(dir, 'storyboard'), { recursive: true, force: true });
   }
+  if (task === 'publish') fs.rmSync(path.join(dir, 'cover'), { recursive: true, force: true });
   if (task === 'render' && fs.existsSync(path.join(dir, 'out.mp4'))) {   // retouche : on garde la version précédente
     fs.renameSync(path.join(dir, 'out.mp4'), path.join(dir, `out-v${job.version || 1}.mp4`));
   }
@@ -308,10 +312,38 @@ async function afterRender(job, dir) {
     content: content.slice(0, 2000),
     components: [{ type: 1, components: [
       { type: 2, style: 2, label: 'Retoucher', emoji: { name: '🔁' }, custom_id: `fin:retouch:${job.id}` },
+      { type: 2, style: 3, label: 'Publier', emoji: { name: '📤' }, custom_id: `fin:publish:${job.id}` },
       { type: 2, style: 1, label: 'Donner mon avis', emoji: { name: '⭐' }, custom_id: `fin:review:${job.id}` },
     ] }],
   }, job.discord_video ? [path.join(dir, 'discord.mp4')] : []);
   Object.assign(job, { status: 'done', final_message_id: msg.id, finished_at: now(), deadline: null });
+  save(job);
+}
+
+// Kit de publication : titre, description, hashtags (kit.json) et miniature 1080x1920 (cover.png), à copier dans TikTok Studio.
+async function afterPublish(job, dir) {
+  const kit = JSON.parse(readIf(path.join(dir, 'kit.json')) || 'null');
+  if (!kit || typeof kit.title !== 'string' || typeof kit.description !== 'string') throw new Error('kit.json invalide : { title, description, hashtags } attendu');
+  const shots = fs.existsSync(path.join(dir, 'cover')) ? fs.readdirSync(path.join(dir, 'cover')).filter((f) => f.endsWith('.png') && !/sheet|contact/i.test(f)) : [];
+  if (!shots.length) throw new Error('aucune capture dans cover/ (hyperframes snapshot cover.html)');
+  const png = path.join(dir, 'cover.png');
+  fs.copyFileSync(path.join(dir, 'cover', shots.sort()[0]), png);
+  const jpg = path.join(dir, 'cover.jpg');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', png, '-q:v', '2', jpg]);
+  const tags = (Array.isArray(kit.hashtags) ? kit.hashtags : []).map((t) => `#${String(t).replace(/^#/, '')}`).join(' ');
+  const block = (s) => '```\n' + s.replace(/```/g, "'''") + '\n```';
+  job.kit = { ...kit, at: now() };
+  const msg = await discord.send(CHANNEL, {
+    content: `📤 **Kit de publication** : ${title(job)}`,
+    embeds: [{ color: 0x8e2de2, image: { url: 'attachment://cover.jpg' }, description: [
+      '**Titre**', block(kit.title), '**Description**', block(`${kit.description}\n\n${tags}`.trim()),
+      kit.tips ? `**Conseils** : ${kit.tips}` : '', `📁 Vidéo : \`compose/video-factory/videos/${job.id}/out.mp4\`\n🖼️ Miniature : \`cover.png\` (même dossier)`,
+    ].filter(Boolean).join('\n').slice(0, 4000) }],
+    components: [{ type: 1, components: [
+      { type: 2, style: 2, label: 'Refaire le kit', emoji: { name: '🔄' }, custom_id: `pub:redo:${job.id}` },
+    ] }],
+  }, [jpg]);
+  Object.assign(job, { status: 'done', kit_message_id: msg.id });
   save(job);
 }
 
@@ -407,6 +439,19 @@ async function onInteraction(i) {
       if (!waiting) return ephemeral(i, 'Déjà lancé.');
       enqueue(job, 'render');
       return close(i, `🎬 **Rendu lancé** (~10 min) :\n${answersText(job)}`);
+    case 'fin:publish':
+      if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo.');
+      job.publish_notes = [];
+      enqueue(job, 'publish');
+      return discord.respond(i, 4, { content: `📤 Je prépare le kit (titre, description, miniature) de « ${title(job)} » (~3 min).` });
+    case 'pub:redo':
+      return discord.respond(i, 9, { custom_id: `pub:redom:${id}`, title: 'Refaire le kit',
+        components: [input('change', 'Que faut-il changer ?', 2, false, 'Titre plus choc, miniature plus lisible…')] });
+    case 'pub:redom':
+      if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo.');
+      if (fields.change) (job.publish_notes ||= []).push(fields.change);
+      enqueue(job, 'publish');
+      return discord.respond(i, 4, { content: `🔄 Nouveau kit en préparation${fields.change ? ` : ${fields.change.slice(0, 300)}` : ''}.` });
     case 'fin:retouch':
       return discord.respond(i, 9, { custom_id: `fin:retouchm:${id}`, title: 'Retoucher la vidéo',
         components: [input('change', 'Que faut-il changer ?', 2, true)] });

@@ -11,7 +11,9 @@ Tout se pilote depuis un salon Discord, avec des menus et des boutons. **Je publ
    Boutons : ✅ Valider (rendu), ✏️ Ajouter une consigne, 🔄 Revoir le storyboard. Sans réponse sous 4 h : rendu avec les options recommandées.
 4. **Vidéo** (environ 10 min) : aperçu MP4, légende et hashtags, chemin de l'original 1080p à publier.
    🔁 Retoucher (fenêtre de saisie, autant de fois que voulu ; les versions précédentes restent en `out-vN.mp4`).
-5. ⭐ **Donner mon avis** : note, ce qui marche, ce qui ne marche pas, résultats TikTok. Claude en tire des règles et réécrit
+5. 📤 **Publier** : Claude prépare le kit (titre, description, hashtags à copier, miniature 1080x1920 avec Bob, conseils
+   de publication) ; 🔄 pour le refaire avec une consigne. Je publie à la main dans TikTok Studio (`out.mp4` + `cover.png`).
+6. ⭐ **Donner mon avis** : note, ce qui marche, ce qui ne marche pas, résultats TikTok. Claude en tire des règles et réécrit
    la page Notion **« Bob — leçons »**, relue à chaque recherche de thèmes, storyboard et rendu. La page reste modifiable à la main.
 
 ```
@@ -100,7 +102,7 @@ docker exec n8n node -e "fetch('http://video-factory-worker:3000/jobs',{method:'
 | `GET` | `/jobs` | Les 50 derniers jobs |
 
 Tâches : `themes` → `themes.json` valide ; `plan` → `storyboard/*.png` + `questions.json` ; `render` → `out.mp4` 1080x1920
-(`ffprobe`) ; `learn` → `lecons.md`. Timeout dur par tâche : 30 min (`JOB_TIMEOUT_MIN`), tout le groupe de processus est tué.
+(`ffprobe`) ; `learn` → `lecons.md` ; `publish` → `kit.json` + capture dans `cover/` (copiée en `cover.png`). Timeout dur par tâche : 30 min (`JOB_TIMEOUT_MIN`), tout le groupe de processus est tué.
 Après un redémarrage, les tâches en attente ou en cours sont relancées (2 fois au plus) ; les délais de 4 h sont conservés.
 Prompts dans [`worker/prompts/`](worker/prompts/) ; `regles-video.md` (règles HyperFrames, Bob, visuel, sons) est inclus
 dans `plan.md` et `render.md` par `{{> regles-video.md}}`. Variables : `{{BRIEF}}`, `{{CHARACTER}}`, `{{LEARNINGS}}`,

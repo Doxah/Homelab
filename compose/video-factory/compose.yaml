@@ -5,7 +5,7 @@
 services:
   worker:
     build: ./worker
-    image: video-factory-worker:1.1.1          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
+    image: video-factory-worker:1.2.0          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
     container_name: video-factory-worker       # nom autorisé dans N8N_SSRF_ALLOWED_HOSTNAMES de la stack n8n
     restart: unless-stopped
 

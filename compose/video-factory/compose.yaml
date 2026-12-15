@@ -44,7 +44,7 @@ services:
       # Notion : fiche de Bob (lecture) et leçons apprises (lecture + réécriture). Sans NOTION_TOKEN : textes par défaut.
       NOTION_TOKEN: ${NOTION_TOKEN:-}
       NOTION_PAGE_BOB: eeb30b8eec49833891f981883bc1452f      # « BOB personnage plaquettes »
-      NOTION_PAGE_LECONS: ""                   # « Bob — leçons » (ID ou URL), réécrite après chaque avis
+      NOTION_PAGE_LECONS: 43730b8eec498059b483f883edb0f387   # « Bob — leçons » (ID ou URL), réécrite après chaque avis
       CHOICE_TIMEOUT_MIN: "240"                # sans réponse (thèmes, storyboard) : choix par défaut au bout de 4 h
       JOB_TIMEOUT_MIN: "30"                    # timeout dur par job (agent + rendu d'une vidéo de ~65 s)
       RETENTION_DAYS: "30"                     # dossiers de jobs supprimés au-delà

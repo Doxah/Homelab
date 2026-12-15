@@ -22,7 +22,8 @@ const VOICE = env.TTS_VOICE || 'am_adam';
 const TEMPLATES = env.TEMPLATES_DIR || '/app/templates';
 const SFX = '/home/node/.claude/skills/media-use/audio/assets/sfx';   // effets livrés avec HyperFrames (licence Pixabay)
 const CHANNEL = env.DISCORD_CHANNEL_ID;
-let OWNER = env.DISCORD_OWNER_ID;   // vide : propriétaire de l'application Discord (lu au démarrage)
+// Comptes autorisés à cliquer : le propriétaire de l'application Discord (lu au démarrage) + DISCORD_ALLOWED_IDS.
+const ALLOWED = new Set(String(env.DISCORD_ALLOWED_IDS || '').split(',').map((s) => s.trim()).filter(Boolean));
 
 // Outils de Claude par tâche. Les thèmes lisent le web mais ne lancent aucune commande ; les tâches vidéo n'ont pas
 // le web et ne lancent que la CLI HyperFrames figée dans l'image (pas npx : le lanceur des skills téléchargerait la
@@ -364,7 +365,7 @@ const close = (i, line) => discord.respond(i, 7, { content: `${i.message.content
 
 async function onInteraction(i) {
   const user = ((i.member && i.member.user) || i.user || {}).id;
-  if (i.channel_id !== CHANNEL || !OWNER || user !== OWNER) return ephemeral(i, 'Pas autorisé.');
+  if (i.channel_id !== CHANNEL || !ALLOWED.has(user)) return ephemeral(i, 'Pas autorisé.');
   const [scope, action, id, extra] = String((i.data && i.data.custom_id) || '').split(':');
   const job = jobs.get(id);
   if (!job) return ephemeral(i, 'Job inconnu (supprimé après 30 jours ?).');
@@ -505,8 +506,8 @@ if (require.main === module) {
   setInterval(purge, 86_400_000);
   setInterval(sweep, 60_000);
   discord.api('GET', '/applications/@me').then((app) => {
-    OWNER ||= app.owner && app.owner.id;
-    console.log(`discord : application ${app.name}, seul ${OWNER} peut cliquer`);
+    if (app.owner) ALLOWED.add(app.owner.id);
+    console.log(`discord : application ${app.name}, comptes autorisés : ${[...ALLOWED].join(', ')}`);
   }).catch((e) => console.error('discord :', e.message));
   discord.connect(onInteraction);
   server.listen(3000, '0.0.0.0', () => console.log(`worker prêt, ${jobs.size} job(s) chargés, voix ${VOICE}`));

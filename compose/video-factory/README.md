@@ -25,7 +25,7 @@ worker : claude -p themes.md (web) → plan.md (HyperFrames, voix, snapshot) →
 | Accès | **Aucun port publié.** n8n le joint sur le réseau interne `video-factory-n8n` (`Authorization: Bearer <WORKER_TOKEN>`). Discord : connexion sortante |
 | Sortie | `./videos/<id>/` : `out.mp4` (original 1080p), `discord.mp4` (aperçu ≤ 9,5 Mo), `caption.txt`, `storyboard.md`, `storyboard/`, `questions.json`, `job.json` (état), `claude.log`, sources HTML. Purge après 30 jours |
 | Secrets | `secrets.sops.env` : `CLAUDE_CODE_OAUTH_TOKEN`, `WORKER_TOKEN`, `DISCORD_BOT_TOKEN`, `NOTION_TOKEN` |
-| Réglages | `compose.yaml` : salon Discord, pages Notion, délai sans réponse (`CHOICE_TIMEOUT_MIN`). n8n, nœud *Réglages* : `nb_videos` (1 à 4), `duree_s`, `langue`, `orientation` |
+| Réglages | `compose.yaml` : salon Discord, comptes autorisés (`DISCORD_ALLOWED_IDS`), pages Notion, délai sans réponse (`CHOICE_TIMEOUT_MIN`). n8n, nœud *Réglages* : `nb_videos` (1 à 4), `duree_s`, `langue`, `orientation` |
 | Workflow | [`n8n/workflow-video-factory.json`](n8n/workflow-video-factory.json), généré par [`n8n/generer-workflow.py`](n8n/generer-workflow.py) (modifier le script, pas le JSON) |
 
 ## Choix
@@ -34,7 +34,7 @@ worker : claude -p themes.md (web) → plan.md (HyperFrames, voix, snapshot) →
 | Claude | CLI officiel `claude -p` + jeton `claude setup-token` (abonnement Pro) | La seule méthode conforme à l'abonnement. `ANTHROPIC_API_KEY` est interdite : le conteneur refuse de démarrer si elle existe |
 | Concurrence | 1 tâche Claude à la fois, file en mémoire (état dans `job.json`, reprise après redémarrage) | Les limites de l'abonnement Pro sont partagées avec mon usage perso |
 | Outils de Claude | Thèmes : `WebSearch,WebFetch,Read,Write`. Storyboard et rendu : `Read,Write,Edit,Glob,Grep,Bash(hyperframes:*),Bash(ffprobe:*)`. Leçons : `Read,Write` | Ce qui lit le web ne lance aucune commande ; ce qui lance des commandes n'a pas le web. Jamais `--dangerously-skip-permissions` |
-| Discord | Le worker est le bot : gateway WebSocket (Node 22 natif) pour recevoir les clics, API REST pour poster | Aucune URL publique : rien à ouvrir dans Cloudflare. Seul le propriétaire de l'application Discord peut cliquer, et seulement dans le salon configuré |
+| Discord | Le worker est le bot : gateway WebSocket (Node 22 natif) pour recevoir les clics, API REST pour poster | Aucune URL publique : rien à ouvrir dans Cloudflare. Seuls le propriétaire de l'application Discord et les comptes de `DISCORD_ALLOWED_IDS` peuvent cliquer, dans le salon configuré |
 | Storyboard | Composition complète + `hyperframes snapshot`, sans rendu MP4 | Je valide en 5 min ce qui coûterait 10 min de rendu ; le rendu repart du travail existant |
 | CLI HyperFrames | Binaire global figé, jamais `npx` | Le lanceur des skills (`plugin-cli.mjs`) téléchargerait à chaque fois la dernière version publiée sur npm |
 | Voix | Kokoro `am_adam`, en local (`hyperframes tts`), modèle préchargé dans l'image | Gratuit, rien ne sort |
@@ -127,7 +127,7 @@ less compose/video-factory/videos/<id>/claude.log        # sortie de claude -p (
 | Le conteneur redémarre en boucle : `ANTHROPIC_API_KEY …` | Retirer la variable : elle remplacerait l'abonnement |
 | `… manquant` au démarrage | Secret absent de `secrets.sops.env` (`DISCORD_BOT_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `WORKER_TOKEN`) |
 | `discord : connexion refusée (code 4004)` | Jeton du bot faux (c'est celui de l'onglet *Bot*, pas le *Client Secret* OAuth2) |
-| « Pas autorisé. » en cliquant | Clic depuis un autre compte que le propriétaire de l'application, ou autre salon. Forcer un compte : `DISCORD_OWNER_ID` |
+| « Pas autorisé. » en cliquant | Compte absent de `DISCORD_ALLOWED_IDS` (`compose.yaml`) et qui n'est pas le propriétaire de l'application, ou autre salon |
 | « Échec de l'interaction » dans Discord | Worker arrêté ou en reconnexion au gateway : recliquer quelques secondes plus tard |
 | Rien posté, 403 / `50013` dans les logs | Le bot n'a pas accès au salon ou pas la permission (envoi, fichiers, liens intégrés) |
 | Leçons non écrites, `Notion … 403` | Intégration sans *Update/Insert content*, ou page « Bob — leçons » non connectée |
@@ -142,8 +142,8 @@ less compose/video-factory/videos/<id>/claude.log        # sortie de claude -p (
 - Aucun port publié ; réseau `video-factory-n8n` en `internal: true`, partagé avec n8n seul. Discord et Notion : connexions sortantes.
 - Utilisateur `1000:1000`, `cap_drop: ALL`, `no-new-privileges`, pas de socket Docker, seul `./videos` est monté en écriture.
 - `spawn` avec un tableau d'arguments, sans shell. Entrées bornées (brief ≤ 2000, saisies Discord ≤ 1000 caractères).
-- Interactions acceptées seulement du propriétaire de l'application Discord, dans le salon configuré : mes saisies deviennent
-  des consignes pour Claude, n'inviter personne d'autre à cliquer.
+- Interactions acceptées seulement du propriétaire de l'application Discord et des comptes de `DISCORD_ALLOWED_IDS`, dans le
+  salon configuré : leurs saisies deviennent des consignes pour Claude, n'y ajouter que des personnes de confiance.
 - Les thèmes viennent du web : un texte piégé pourrait influencer une vidéo (injection de prompt). Limites : les tâches vidéo
   n'ont pas le web, ne lancent que `hyperframes` et `ffprobe` dans un conteneur jetable, et je valide le storyboard et la vidéo.
 - Le jeton Notion peut réécrire les pages partagées avec l'intégration : ne lui partager que la fiche de Bob et les leçons.

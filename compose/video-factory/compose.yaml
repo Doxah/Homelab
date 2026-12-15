@@ -5,7 +5,7 @@
 services:
   worker:
     build: ./worker
-    image: video-factory-worker:1.1.0          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
+    image: video-factory-worker:1.1.1          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
     container_name: video-factory-worker       # nom autorisé dans N8N_SSRF_ALLOWED_HOSTNAMES de la stack n8n
     restart: unless-stopped
 
@@ -40,7 +40,7 @@ services:
       # Bot Discord (le worker s'y connecte en sortie : gateway WebSocket + API REST, aucun port entrant)
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:?secret manquant}
       DISCORD_CHANNEL_ID: "1582387254985363466"   # salon #video-factory
-      DISCORD_OWNER_ID: ${DISCORD_OWNER_ID:-}  # seul compte autorisé à cliquer ; vide = propriétaire de l'application
+      DISCORD_ALLOWED_IDS: "363245808759603200"  # comptes autorisés à cliquer, séparés par des virgules (le propriétaire de l'application l'est toujours) gitleaks:allow (ID public)
       # Notion : fiche de Bob (lecture) et leçons apprises (lecture + réécriture). Sans NOTION_TOKEN : textes par défaut.
       NOTION_TOKEN: ${NOTION_TOKEN:-}
       NOTION_PAGE_BOB: eeb30b8eec49833891f981883bc1452f      # « BOB personnage plaquettes »

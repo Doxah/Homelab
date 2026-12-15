@@ -1,11 +1,11 @@
 # video-factory : génère des vidéos TikTok verticales avec Claude Code (headless) + HyperFrames + voix Kokoro.
 # Orchestré par la stack n8n (workflow n8n/workflow-video-factory.json). Voir README.md.
-# Secrets : secrets.sops.env (CLAUDE_CODE_OAUTH_TOKEN, WORKER_TOKEN). Lancement : scripts/compose-up.sh video-factory
+# Secrets : secrets.sops.env (CLAUDE_CODE_OAUTH_TOKEN, WORKER_TOKEN, DISCORD_BOT_TOKEN, NOTION_TOKEN). Lancement : scripts/compose-up.sh video-factory
 # Prérequis : la stack n8n tourne (elle crée le réseau video-factory-n8n) et ./videos appartient à 1000:1000.
 services:
   worker:
     build: ./worker
-    image: video-factory-worker:1.0.0          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
+    image: video-factory-worker:1.1.0          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
     container_name: video-factory-worker       # nom autorisé dans N8N_SSRF_ALLOWED_HOSTNAMES de la stack n8n
     restart: unless-stopped
 
@@ -37,6 +37,15 @@ services:
       TZ: Europe/Paris
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?secret manquant}   # « claude setup-token », abonnement Pro
       WORKER_TOKEN: ${WORKER_TOKEN:?secret manquant}                         # Bearer partagé avec n8n
+      # Bot Discord (le worker s'y connecte en sortie : gateway WebSocket + API REST, aucun port entrant)
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:?secret manquant}
+      DISCORD_CHANNEL_ID: "1582387254985363466"   # salon #video-factory
+      DISCORD_OWNER_ID: ${DISCORD_OWNER_ID:-}  # seul compte autorisé à cliquer ; vide = propriétaire de l'application
+      # Notion : fiche de Bob (lecture) et leçons apprises (lecture + réécriture). Sans NOTION_TOKEN : textes par défaut.
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
+      NOTION_PAGE_BOB: eeb30b8eec49833891f981883bc1452f      # « BOB personnage plaquettes »
+      NOTION_PAGE_LECONS: ""                   # « Bob — leçons » (ID ou URL), réécrite après chaque avis
+      CHOICE_TIMEOUT_MIN: "240"                # sans réponse (thèmes, storyboard) : choix par défaut au bout de 4 h
       JOB_TIMEOUT_MIN: "30"                    # timeout dur par job (agent + rendu d'une vidéo de ~65 s)
       RETENTION_DAYS: "30"                     # dossiers de jobs supprimés au-delà
       TTS_VOICE: am_adam                       # Kokoro « Adam » (voix anglaise américaine)

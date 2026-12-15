@@ -48,7 +48,7 @@ RUN mkdir -p /home/node/.claude/skills \
 RUN cd /tmp && hyperframes tts "Bonjour, ceci est un test." --voice am_adam --lang fr-fr --output /tmp/test.wav \
  && rm /tmp/test.wav
 
-COPY --chown=node:node package.json server.js entrypoint.sh ./
+COPY --chown=node:node package.json server.js discord.js notion.js entrypoint.sh ./
 COPY --chown=node:node prompts ./prompts
 
 EXPOSE 3000

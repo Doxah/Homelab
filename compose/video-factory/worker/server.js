@@ -1,164 +1,330 @@
-// Worker video-factory : file de jobs (concurrence 1) qui lance Claude Code en mode headless (claude -p).
-// API : GET /health, POST /jobs, GET /jobs, GET /jobs/:id (Bearer WORKER_TOKEN sauf /health). Voir ../README.md.
-// Aucune dépendance npm : uniquement la bibliothèque standard de Node.
+// Worker video-factory : bot Discord + file de tâches (concurrence 1) qui lance Claude Code en mode headless (claude -p).
+// Cycle : thèmes → choix (menu Discord) → storyboard + questions → validation → rendu → retouches → avis → leçons (Notion).
+// API (n8n) : GET /health, POST /jobs, GET /jobs, GET /jobs/:id (Bearer WORKER_TOKEN sauf /health). Voir ../README.md.
+// Aucune dépendance npm : bibliothèque standard de Node 22 (fetch, WebSocket, FormData).
 'use strict';
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
+const discord = require('./discord');
+const notion = require('./notion');
 
-const DATA = process.env.DATA_DIR || '/data/videos';
+const env = process.env;
+const DATA = env.DATA_DIR || '/data/videos';
 const PROMPTS = path.join(__dirname, 'prompts');
-const TOKEN = process.env.WORKER_TOKEN || '';
-const TIMEOUT_MS = Number(process.env.JOB_TIMEOUT_MIN || 20) * 60_000;
-const RETENTION_DAYS = Number(process.env.RETENTION_DAYS || 30);
-const VOICE = process.env.TTS_VOICE || 'am_adam';
-const TEMPLATES = process.env.TEMPLATES_DIR || '/app/templates';   // personnage(s) : copié(s) dans assets/ de chaque job vidéo
+const TOKEN = env.WORKER_TOKEN || '';
+const TIMEOUT_MS = Number(env.JOB_TIMEOUT_MIN || 30) * 60_000;
+const CHOICE_MS = Number(env.CHOICE_TIMEOUT_MIN || 240) * 60_000;
+const RETENTION_DAYS = Number(env.RETENTION_DAYS || 30);
+const VOICE = env.TTS_VOICE || 'am_adam';
+const TEMPLATES = env.TEMPLATES_DIR || '/app/templates';
+const SFX = '/home/node/.claude/skills/media-use/audio/assets/sfx';   // effets livrés avec HyperFrames (licence Pixabay)
+const CHANNEL = env.DISCORD_CHANNEL_ID;
+let OWNER = env.DISCORD_OWNER_ID;   // vide : propriétaire de l'application Discord (lu au démarrage)
 
-// Outils autorisés par type de job. Le job « themes » cherche sur le web mais ne lance aucune commande ;
-// le job « video » n'a pas le web et ne lance que la CLI HyperFrames figée dans l'image (pas npx : le lanceur
-// des skills téléchargerait la dernière version publiée ; pas node : ce serait du code arbitraire).
-const KINDS = {
-  video: {
-    prompt: 'video.md',
-    tools: 'Read,Write,Edit,Glob,Grep,Bash(hyperframes:*),Bash(ffprobe:*)',
-    check: checkVideo,
-  },
-  themes: {
-    prompt: 'themes.md',
-    tools: 'WebSearch,WebFetch,Read,Write',
-    check: checkThemes,
-  },
+// Outils de Claude par tâche. Les thèmes lisent le web mais ne lancent aucune commande ; les tâches vidéo n'ont pas
+// le web et ne lancent que la CLI HyperFrames figée dans l'image (pas npx : le lanceur des skills téléchargerait la
+// dernière version publiée ; pas node : ce serait du code arbitraire).
+const HF_TOOLS = 'Read,Write,Edit,Glob,Grep,Bash(hyperframes:*),Bash(ffprobe:*)';
+const TASKS = {
+  themes: { prompt: 'themes.md', tools: 'WebSearch,WebFetch,Read,Write', after: afterThemes, label: 'Thèmes du jour' },
+  plan: { prompt: 'plan.md', tools: HF_TOOLS, after: afterPlan, label: 'Storyboard' },
+  render: { prompt: 'render.md', tools: HF_TOOLS, after: afterRender, label: 'Rendu' },
+  learn: { prompt: 'learn.md', tools: 'Read,Write', after: afterLearn, label: 'Leçons' },
 };
 const LANGS = { fr: { name: 'français', tts: 'fr-fr' }, en: { name: 'English', tts: 'en-us' } };
 
-if (process.env.ANTHROPIC_API_KEY !== undefined) throw new Error('ANTHROPIC_API_KEY ne doit pas exister (elle remplacerait l\'abonnement)');
+if (env.ANTHROPIC_API_KEY !== undefined) throw new Error('ANTHROPIC_API_KEY ne doit pas exister (elle remplacerait l\'abonnement)');
 if (TOKEN.length < 32) throw new Error('WORKER_TOKEN manquant ou trop court (32 caractères minimum)');
-if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) throw new Error('CLAUDE_CODE_OAUTH_TOKEN manquant');
-
-// ---------- état des jobs (mémoire + job.json) ----------
-const jobs = new Map();
-const queue = [];
-let busy = false;
-
-function save(job) {
-  fs.writeFileSync(path.join(DATA, job.id, 'job.json'), JSON.stringify(job, null, 2));
+for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'DISCORD_BOT_TOKEN', 'DISCORD_CHANNEL_ID']) {
+  if (!env[k]) throw new Error(`${k} manquant`);
 }
+
+// ---------- état (mémoire + job.json) ----------
+const jobs = new Map();
+const queue = [];          // { id, task }
+let busy = false;
+const now = () => new Date().toISOString();
+const dirOf = (job) => path.join(DATA, job.id);
+const title = (job) => String(job.brief || '').split('\n')[0].slice(0, 120);
+const save = (job) => fs.writeFileSync(path.join(dirOf(job), 'job.json'), JSON.stringify(job, null, 2));
+const readIf = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 
 function load() {
   for (const id of fs.readdirSync(DATA)) {
     try {
       const job = JSON.parse(fs.readFileSync(path.join(DATA, id, 'job.json'), 'utf8'));
-      if (job.status === 'queued' || job.status === 'running') {
-        Object.assign(job, { status: 'error', error: 'interrompu par un redémarrage du worker', finished_at: now() });
-        save(job);
-      }
+      if (job.kind === 'video') for (const k of ['notes', 'revisions', 'reviews']) job[k] ??= [];
+      if (job.kind === 'video') job.answers ??= {};
       jobs.set(job.id, job);
     } catch { /* dossier sans job.json valide : ignoré */ }
+  }
+  // Tâches interrompues par un redémarrage : relancées depuis le début (2 fois au plus).
+  for (const job of [...jobs.values()].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    if (job.status !== 'queued' && job.status !== 'running') continue;
+    if (!TASKS[job.task] || (job.restarts = (job.restarts || 0) + 1) > 2) fail(job, 'interrompu par un redémarrage du worker');
+    else enqueue(job, job.task);
   }
 }
 
 function purge() {
   const limit = Date.now() - RETENTION_DAYS * 86_400_000;
   for (const [id, job] of jobs) {
-    if (job.status !== 'queued' && job.status !== 'running' && Date.parse(job.created_at) < limit) {
+    if (!['queued', 'running'].includes(job.status) && Date.parse(job.created_at) < limit) {
       fs.rmSync(path.join(DATA, id), { recursive: true, force: true });
       jobs.delete(id);
     }
   }
 }
 
-const now = () => new Date().toISOString();
-
-// ---------- validation ----------
-function validate(body) {
-  const kind = body.kind ?? 'video';
-  if (!KINDS[kind]) return 'kind : "video" ou "themes"';
-  const brief = body.brief ?? '';
-  if (typeof brief !== 'string' || brief.length > 2000) return 'brief : texte de 2000 caractères maximum';
-  if (kind === 'video' && !brief.trim()) return 'brief obligatoire pour une vidéo';
-  const d = body.duration_s ?? 65;
-  if (!Number.isInteger(d) || d < 5 || d > 90) return 'duration_s : entier entre 5 et 90';
-  if ((body.format ?? '9:16') !== '9:16') return 'format : seul "9:16" est pris en charge';
-  if (!LANGS[body.lang ?? 'en']) return 'lang : "en" ou "fr"';
-  const c = body.character ?? '';
-  if (typeof c !== 'string' || c.length > 20000) return 'character : texte de 20000 caractères maximum';
-  return null;
+function create(fields) {
+  const job = { id: crypto.randomUUID(), status: 'queued', created_at: now(), format: '9:16', ...fields };
+  fs.mkdirSync(dirOf(job));
+  jobs.set(job.id, job);
+  return job;
 }
 
-// ---------- exécution ----------
-function buildPrompt(job) {
-  const lang = LANGS[job.lang];
-  const vars = {
-    BRIEF: job.brief, DURATION: String(job.duration_s), FORMAT: job.format,
-    CHARACTER: job.character || '(fiche indisponible : se fier aux images de assets/character/)',
-    LANG: lang.name, TTS_LANG: lang.tts, VOICE, DATE: job.created_at.slice(0, 10),
-  };
-  return fs.readFileSync(path.join(PROMPTS, KINDS[job.kind].prompt), 'utf8')
-    .replace(/{{(\w+)}}/g, (m, k) => vars[k] ?? m);   // remplacement unique : le brief n'est pas réinterprété
+function enqueue(job, task) {
+  Object.assign(job, { status: 'queued', task });
+  save(job);
+  queue.push({ id: job.id, task });
+  next();
 }
 
 function next() {
   if (busy || !queue.length) return;
   busy = true;
-  const job = jobs.get(queue.shift());
-  run(job).catch((e) => finish(job, e.message)).finally(() => { busy = false; next(); });
+  const { id, task } = queue.shift();
+  const job = jobs.get(id);
+  runTask(job, task)
+    .catch((e) => fail(job, e.message, task))
+    .finally(() => { busy = false; next(); });
 }
 
-function finish(job, error, extra = {}) {
-  Object.assign(job, extra, { status: error ? 'error' : 'done', finished_at: now() }, error ? { error } : {});
+function fail(job, error, task = job.task) {
+  console.error(`job ${job.id} (${task}) : ${error}`);
+  // Une leçon ratée ne casse pas la vidéo, qui reste livrée.
+  Object.assign(job, task === 'learn' ? { status: 'done' } : { status: 'error', error, finished_at: now() });
   save(job);
+  discord.send(CHANNEL, {
+    content: `❌ **${TASKS[task] ? TASKS[task].label : 'Tâche'} en échec** : ${title(job) || 'thèmes du jour'}\n${error.slice(0, 1200)}\n` +
+      `Détails : \`compose/video-factory/videos/${job.id}/\``,
+  }).catch((e) => console.error('discord :', e.message));
 }
 
-function run(job) {
-  const dir = path.join(DATA, job.id);
-  Object.assign(job, { status: 'running', started_at: now() });
-  save(job);
-  if (job.kind === 'video' && fs.existsSync(TEMPLATES)) {
-    fs.cpSync(TEMPLATES, path.join(dir, 'assets', 'character'), { recursive: true });
+// ---------- contexte des prompts ----------
+async function notionText(page, fallback) {
+  if (!env.NOTION_TOKEN || !page) return fallback;
+  try { return (await notion.pageText(page)).trim() || fallback; } catch (e) {
+    console.error('notion :', e.message);
+    return fallback;
   }
+}
 
+function recentTopics() {
+  const limit = Date.now() - 30 * 86_400_000;
+  return [...jobs.values()].filter((j) => j.kind === 'video' && Date.parse(j.created_at) > limit)
+    .map((j) => `- ${j.created_at.slice(0, 10)} : ${title(j)}`).join('\n') || '(aucune)';
+}
+
+function answersText(job) {
+  return (job.questions || []).map((q, i) => {
+    const o = q.options[job.answers?.[i] ?? q.recommended] || q.options[0];
+    return `- ${q.question} → ${o.label}${o.description ? ` (${o.description})` : ''}`;
+  }).join('\n') || '(aucune question)';
+}
+
+async function context(job, task) {
+  const lang = LANGS[job.lang || 'en'];
+  const review = (job.reviews || []).at(-1) || {};
+  return {
+    BRIEF: job.brief || '', DURATION: String(job.duration_s || 65), FORMAT: job.format, NB: String(job.nb_videos || 2),
+    LANG: lang.name, TTS_LANG: lang.tts, VOICE, DATE: job.created_at.slice(0, 10),
+    CHARACTER: task === 'learn' ? '' : await notionText(env.NOTION_PAGE_BOB, '(fiche indisponible : se fier aux images de assets/character/)'),
+    LEARNINGS: await notionText(env.NOTION_PAGE_LECONS, '(aucune leçon pour l\'instant)'),
+    RECENT: recentTopics(),
+    ANSWERS: answersText(job),
+    NOTES: (job.notes || []).map((n) => `- ${n}`).join('\n') || '(aucune)',
+    REVISION: (job.revisions || []).at(-1) || '',
+    VERSION: String((job.version || 0) + 1),
+    REVIEW: `Note : ${review.note || '?'}/10\nCe qui marche : ${review.bien || '-'}\nCe qui ne marche pas : ${review.moins || '-'}\n` +
+      `Résultats TikTok : ${review.stats || '-'}`,
+  };
+}
+
+// ---------- exécution d'une tâche ----------
+async function runTask(job, task) {
+  const dir = dirOf(job);
+  Object.assign(job, { status: 'running', task, started_at: now() });
+  save(job);
+  if (task === 'plan') {
+    if (fs.existsSync(TEMPLATES)) fs.cpSync(TEMPLATES, path.join(dir, 'assets', 'character'), { recursive: true });
+    if (fs.existsSync(SFX)) fs.cpSync(SFX, path.join(dir, 'assets', 'sfx'), { recursive: true });
+    fs.rmSync(path.join(dir, 'storyboard'), { recursive: true, force: true });
+  }
+  if (task === 'render' && fs.existsSync(path.join(dir, 'out.mp4'))) {   // retouche : on garde la version précédente
+    fs.renameSync(path.join(dir, 'out.mp4'), path.join(dir, `out-v${job.version || 1}.mp4`));
+  }
+  const vars = await context(job, task);
+  const prompt = fs.readFileSync(path.join(PROMPTS, TASKS[task].prompt), 'utf8')
+    .replace(/{{> ([\w-]+\.md)}}/g, (m, f) => fs.readFileSync(path.join(PROMPTS, f), 'utf8'))   // blocs communs
+    .replace(/{{(\w+)}}/g, (m, k) => vars[k] ?? m);   // remplacement unique : le brief n'est pas réinterprété
+  const r = await claude(dir, prompt, TASKS[task].tools);
+  job.claude_cost = Number(((job.claude_cost || 0) + (r.total_cost_usd || 0)).toFixed(4));
+  job.claude_result = String(r.result ?? '').slice(0, 2000);
+  if (r.timedOut) throw new Error(`timeout de ${TIMEOUT_MS / 60_000} min dépassé`);
+  try {
+    await TASKS[task].after(job, dir);
+  } catch (e) {
+    throw new Error(`${e.message} (code de sortie claude : ${r.code}, voir claude.log)`);
+  }
+}
+
+// spawn avec un tableau d'arguments, sans shell : le brief ne peut rien injecter.
+// detached : groupe de processus à part, pour tuer aussi Chromium/FFmpeg au timeout.
+function claude(dir, prompt, tools) {
   const log = fs.openSync(path.join(dir, 'claude.log'), 'a');
-  // spawn avec un tableau d'arguments, sans shell : le brief ne peut rien injecter.
-  // detached : groupe de processus à part, pour tuer aussi Chromium/FFmpeg au timeout.
-  const child = spawn('claude', ['-p', buildPrompt(job), '--output-format', 'json', '--allowedTools', KINDS[job.kind].tools], {
+  const child = spawn('claude', ['-p', prompt, '--output-format', 'json', '--allowedTools', tools], {
     cwd: dir, detached: true, stdio: ['ignore', 'pipe', log],
   });
   let out = '';
   child.stdout.on('data', (c) => { out += c; fs.writeSync(log, c); });
-
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       try { process.kill(-child.pid, 'SIGTERM'); } catch {}
       setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 10_000).unref();
     }, TIMEOUT_MS);
-
-    child.on('error', (e) => {   // claude introuvable, etc. : 'close' ne suit pas forcément
-      clearTimeout(timer);
-      resolve(finish(job, `lancement de claude impossible : ${e.message}`));
-    });
+    child.on('error', (e) => { clearTimeout(timer); reject(new Error(`lancement de claude impossible : ${e.message}`)); });
     child.on('close', (code) => {
       clearTimeout(timer);
       fs.closeSync(log);
-      if (job.status !== 'running') return resolve();
-      const extra = {};
-      try {
-        const r = JSON.parse(out);
-        Object.assign(extra, { claude_cost: r.total_cost_usd, usage: r.usage, claude_result: String(r.result ?? '').slice(0, 2000) });
-      } catch {}
-      if (timedOut) return resolve(finish(job, `timeout de ${TIMEOUT_MS / 60_000} min dépassé`, extra));
-      try {
-        Object.assign(extra, KINDS[job.kind].check(dir));
-        finish(job, null, extra);
-      } catch (e) {
-        finish(job, `${e.message} (code de sortie claude : ${code}, voir claude.log)`, extra);
-      }
-      resolve();
+      let r = {};
+      try { r = JSON.parse(out); } catch {}
+      resolve({ ...r, code, timedOut });
     });
   });
+}
+
+// ---------- étapes ----------
+async function afterThemes(job, dir) {
+  const themes = JSON.parse(fs.readFileSync(path.join(dir, 'themes.json'), 'utf8'));
+  if (!Array.isArray(themes) || !themes.length || !themes.every((t) => typeof t.title === 'string')) {
+    throw new Error('themes.json invalide : tableau d\'objets { title, angle, hook, why_now, scores } attendu');
+  }
+  job.themes = themes.slice(0, 10);
+  const nb = Math.min(job.nb_videos, job.themes.length);
+  const lines = job.themes.map((t, i) => {
+    const s = t.scores || {};
+    return `**${i + 1}. ${t.title}**\n${t.hook || t.angle || ''}\n🔥 ${s.trend ?? '?'}/5 · 🎯 ${s.fit ?? '?'}/5 · ${String(t.why_now || '').slice(0, 160)}`;
+  });
+  const msg = await discord.send(CHANNEL, {
+    content: `🎬 **Thèmes du jour** : choisis ${nb} thème${nb > 1 ? 's' : ''} dans le menu, ou propose tes propres sujets.`,
+    embeds: [{ color: 0x8e2de2, description: lines.join('\n\n').slice(0, 4000),
+      footer: { text: `Sans choix sous ${CHOICE_MS / 3_600_000} h : les ${nb} premiers sont lancés.` } }],
+    components: [
+      { type: 1, components: [{ type: 3, custom_id: `th:pick:${job.id}`, placeholder: `Choisis ${nb} thème(s)`, min_values: nb, max_values: nb,
+        options: job.themes.map((t, i) => ({ label: `${i + 1}. ${t.title}`.slice(0, 100), value: String(i),
+          description: String(t.hook || t.angle || '').slice(0, 100) || undefined })) }] },
+      { type: 1, components: [{ type: 2, style: 2, label: 'Mes propres sujets', emoji: { name: '✍️' }, custom_id: `th:free:${job.id}` }] },
+    ],
+  });
+  Object.assign(job, { status: 'awaiting', message_id: msg.id, deadline: Date.now() + CHOICE_MS });
+  save(job);
+}
+
+const briefOf = (t) => `${t.title}\nAngle: ${t.angle || ''}${t.hook ? `\nHook: ${t.hook}` : ''}`;
+
+function launchVideos(themesJob, briefs) {
+  const ids = briefs.map((brief) => {
+    const v = create({ kind: 'video', run_id: themesJob.id, brief: brief.slice(0, 2000), duration_s: themesJob.duration_s,
+      lang: themesJob.lang, answers: {}, notes: [], revisions: [], reviews: [] });
+    enqueue(v, 'plan');
+    return v.id;
+  });
+  Object.assign(themesJob, { status: 'done', video_ids: ids, deadline: null, finished_at: now() });
+  save(themesJob);
+  return briefs.map((b, i) => `${i + 1}. ${b.split('\n')[0]}`).join('\n');
+}
+
+async function afterPlan(job, dir) {
+  const questions = JSON.parse(readIf(path.join(dir, 'questions.json')) || '[]');
+  if (!Array.isArray(questions)) throw new Error('questions.json invalide');
+  job.questions = questions.slice(0, 4).filter((q) => q.question && Array.isArray(q.options) && q.options.length >= 2)
+    .map((q) => ({ question: String(q.question), recommended: Math.min(Number(q.recommended) || 0, q.options.length - 1),
+      options: q.options.slice(0, 5).map((o) => (typeof o === 'string' ? { label: o } : { label: String(o.label), description: o.description })) }));
+  const sheet = contactSheet(dir);
+  const story = readIf(path.join(dir, 'storyboard.md')).trim() || '(storyboard.md absent)';
+  const msg = await discord.send(CHANNEL, {
+    content: `🎞️ **Storyboard : ${title(job)}**`,
+    embeds: [{ color: 0x8e2de2, description: story.slice(0, 4000), image: { url: 'attachment://storyboard.jpg' },
+      footer: { text: `Sans réponse sous ${CHOICE_MS / 3_600_000} h : rendu avec les options recommandées.` } }],
+    components: [
+      ...job.questions.map((q, qi) => ({ type: 1, components: [{ type: 3, custom_id: `sb:q:${job.id}:${qi}`, placeholder: q.question.slice(0, 150),
+        options: q.options.map((o, oi) => ({ label: o.label.slice(0, 100), value: String(oi), default: oi === (job.answers[qi] ?? q.recommended),
+          description: o.description ? String(o.description).slice(0, 100) : undefined })) }] })),
+      { type: 1, components: [
+        { type: 2, style: 3, label: 'Valider et lancer le rendu', emoji: { name: '✅' }, custom_id: `sb:go:${job.id}` },
+        { type: 2, style: 2, label: 'Ajouter une consigne', emoji: { name: '✏️' }, custom_id: `sb:note:${job.id}` },
+        { type: 2, style: 2, label: 'Revoir le storyboard', emoji: { name: '🔄' }, custom_id: `sb:replan:${job.id}` },
+      ] },
+    ],
+  }, [sheet]);
+  Object.assign(job, { status: 'awaiting', storyboard_message_id: msg.id, deadline: Date.now() + CHOICE_MS });
+  save(job);
+}
+
+// Planche des images clés (storyboard/*.png, triées par instant) en un seul JPG léger pour Discord.
+function contactSheet(dir) {
+  const sb = path.join(dir, 'storyboard');
+  const num = (f) => Number((f.match(/\d+(\.\d+)?/) || [0])[0]);
+  const pngs = (fs.existsSync(sb) ? fs.readdirSync(sb) : [])
+    .filter((f) => f.endsWith('.png') && !/sheet|contact/i.test(f)).sort((a, b) => num(a) - num(b)).slice(0, 6);
+  if (!pngs.length) throw new Error('aucune image clé dans storyboard/ (hyperframes snapshot)');
+  const tmp = fs.mkdtempSync('/tmp/sb-');
+  const cols = Math.min(3, pngs.length);
+  const total = cols * Math.ceil(pngs.length / cols);
+  for (let i = 0; i < total; i++) fs.copyFileSync(path.join(sb, pngs[Math.min(i, pngs.length - 1)]), path.join(tmp, `${String(i).padStart(2, '0')}.png`));
+  const out = path.join(dir, 'storyboard.jpg');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', path.join(tmp, '%02d.png'), '-vf', `scale=360:-2,tile=${cols}x${total / cols}:padding=8:color=white`,
+    '-frames:v', '1', '-q:v', '4', out]);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return out;
+}
+
+async function afterRender(job, dir) {
+  Object.assign(job, checkVideo(dir));
+  job.version = (job.version || 0) + 1;
+  const changes = readIf(path.join(dir, 'changes.md')).trim();
+  const content = [`✅ **Vidéo prête** (v${job.version}, ${job.video_duration_s} s) : ${title(job)}`, '', job.caption || '(pas de caption.txt)',
+    changes && job.version > 1 ? `\n🔧 ${changes.slice(0, 500)}` : '', '',
+    job.discord_video ? '' : '(aperçu trop lourd pour Discord)',
+    `📁 Original 1080p à publier : \`compose/video-factory/videos/${job.id}/out.mp4\``].join('\n');
+  const msg = await discord.send(CHANNEL, {
+    content: content.slice(0, 2000),
+    components: [{ type: 1, components: [
+      { type: 2, style: 2, label: 'Retoucher', emoji: { name: '🔁' }, custom_id: `fin:retouch:${job.id}` },
+      { type: 2, style: 1, label: 'Donner mon avis', emoji: { name: '⭐' }, custom_id: `fin:review:${job.id}` },
+    ] }],
+  }, job.discord_video ? [path.join(dir, 'discord.mp4')] : []);
+  Object.assign(job, { status: 'done', final_message_id: msg.id, finished_at: now(), deadline: null });
+  save(job);
+}
+
+async function afterLearn(job, dir) {
+  const lecons = readIf(path.join(dir, 'lecons.md')).trim();
+  if (!lecons) throw new Error('lecons.md absent');
+  if (env.NOTION_TOKEN && env.NOTION_PAGE_LECONS) await notion.replacePage(env.NOTION_PAGE_LECONS, lecons);
+  const resume = readIf(path.join(dir, 'lecon-resume.txt')).trim();
+  await discord.send(CHANNEL, {
+    content: `📚 **Leçons mises à jour** après ton avis sur « ${title(job)} »\n${resume.slice(0, 800)}`,
+    embeds: [{ color: 0x8e2de2, description: lecons.slice(0, 4000) }],
+  });
+  Object.assign(job, { status: 'done' });
+  save(job);
 }
 
 function checkVideo(dir) {
@@ -168,9 +334,9 @@ function checkVideo(dir) {
     '-show_entries', 'stream=width,height:format=duration', '-of', 'json', mp4]));
   const { width, height } = probe.streams[0];
   if (width !== 1080 || height !== 1920) throw new Error(`résolution ${width}x${height}, attendu 1080x1920`);
-  const caption = fs.existsSync(path.join(dir, 'caption.txt')) ? fs.readFileSync(path.join(dir, 'caption.txt'), 'utf8').slice(0, 2200) : null;
   const duration = Number(probe.format.duration);
-  return { video_path: mp4, video_duration_s: Number(duration.toFixed(1)), caption, discord_video: discordCopy(dir, mp4, duration) };
+  return { video_path: mp4, video_duration_s: Number(duration.toFixed(1)), caption: readIf(path.join(dir, 'caption.txt')).slice(0, 2200) || null,
+    discord_video: discordCopy(dir, mp4, duration) };
 }
 
 // Copie d'aperçu pour Discord (bot : 10 Mo par fichier). out.mp4 reste intact pour la publication.
@@ -189,18 +355,115 @@ function discordCopy(dir, mp4, duration) {
   return false;
 }
 
-function checkThemes(dir) {
-  const themes = JSON.parse(fs.readFileSync(path.join(dir, 'themes.json'), 'utf8'));
-  if (!Array.isArray(themes) || !themes.length || !themes.every((t) => typeof t.title === 'string')) {
-    throw new Error('themes.json invalide : tableau d\'objets { title, angle, why } attendu');
+// ---------- Discord : clics sur les menus, boutons et fenêtres de saisie ----------
+const input = (id, label, style, required, placeholder) => ({ type: 1, components: [{ type: 4, custom_id: id, label, style, required,
+  placeholder, max_length: style === 1 ? 100 : 1000 }] });
+const ephemeral = (i, content) => discord.respond(i, 4, { content, flags: 64 });
+// Met à jour le message du bouton : retire les composants et ajoute une ligne d'état.
+const close = (i, line) => discord.respond(i, 7, { content: `${i.message.content}\n${line}`.slice(0, 2000), components: [] });
+
+async function onInteraction(i) {
+  const user = ((i.member && i.member.user) || i.user || {}).id;
+  if (i.channel_id !== CHANNEL || !OWNER || user !== OWNER) return ephemeral(i, 'Pas autorisé.');
+  const [scope, action, id, extra] = String((i.data && i.data.custom_id) || '').split(':');
+  const job = jobs.get(id);
+  if (!job) return ephemeral(i, 'Job inconnu (supprimé après 30 jours ?).');
+  const fields = Object.fromEntries((i.data.components || []).flatMap((r) => r.components).map((c) => [c.custom_id, String(c.value || '').trim()]));
+  const waiting = job.status === 'awaiting';
+
+  switch (`${scope}:${action}`) {
+    case 'th:pick':
+      if (!waiting) return ephemeral(i, 'Déjà lancé.');
+      return close(i, `✅ **C'est parti** :\n${launchVideos(job, i.data.values.map((v) => briefOf(job.themes[Number(v)])))}`);
+    case 'th:free':
+      if (!waiting) return ephemeral(i, 'Déjà lancé.');
+      return discord.respond(i, 9, { custom_id: `th:freem:${id}`, title: 'Mes propres sujets', components: Array.from({ length: job.nb_videos },
+        (_, n) => input(`s${n}`, `Sujet ${n + 1}`, 2, n === 0, n ? 'Vide : premier thème proposé non choisi' : 'Sujet, angle, ton, public…')) });
+    case 'th:freem': {
+      if (!waiting) return ephemeral(i, 'Déjà lancé.');
+      const briefs = Object.values(fields).filter(Boolean);
+      for (const t of job.themes) if (briefs.length < job.nb_videos) briefs.push(briefOf(t));
+      await discord.edit(CHANNEL, job.message_id, { components: [] }).catch(() => {});
+      return discord.respond(i, 4, { content: `✅ **C'est parti** :\n${launchVideos(job, briefs)}` });
+    }
+    case 'sb:q':
+      if (!waiting) return ephemeral(i, 'Ce storyboard est déjà validé.');
+      job.answers[extra] = Number(i.data.values[0]);
+      save(job);
+      return discord.respond(i, 6);
+    case 'sb:note':
+      return discord.respond(i, 9, { custom_id: `sb:notem:${id}`, title: 'Consigne pour cette vidéo',
+        components: [input('note', 'Ta consigne (histoire, style, sons…)', 2, true)] });
+    case 'sb:notem':
+      job.notes.push(fields.note);
+      save(job);
+      return ephemeral(i, `✏️ Noté : « ${fields.note.slice(0, 300)} ». Clique sur **Valider** (appliquée au rendu) ou **Revoir le storyboard**.`);
+    case 'sb:replan':
+      if (!waiting) return ephemeral(i, 'Déjà lancé.');
+      enqueue(job, 'plan');
+      return close(i, '🔄 **Nouveau storyboard en préparation** (~5 min).');
+    case 'sb:go':
+      if (!waiting) return ephemeral(i, 'Déjà lancé.');
+      enqueue(job, 'render');
+      return close(i, `🎬 **Rendu lancé** (~10 min) :\n${answersText(job)}`);
+    case 'fin:retouch':
+      return discord.respond(i, 9, { custom_id: `fin:retouchm:${id}`, title: 'Retoucher la vidéo',
+        components: [input('change', 'Que faut-il changer ?', 2, true)] });
+    case 'fin:retouchm':
+      if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo.');
+      job.revisions.push(fields.change);
+      enqueue(job, 'render');
+      return discord.respond(i, 4, { content: `🔁 **Retouche lancée** (v${(job.version || 1) + 1}, ~10 min) : ${fields.change.slice(0, 500)}` });
+    case 'fin:review':
+      return discord.respond(i, 9, { custom_id: `fin:reviewm:${id}`, title: 'Ton avis sur la vidéo', components: [
+        input('note', 'Note sur 10', 1, true, '8'),
+        input('bien', 'Ce qui marche', 2, true, 'Accroche, rythme, visuel, sons, sujet…'),
+        input('moins', 'Ce qui ne marche pas', 2, false),
+        input('stats', 'Résultats TikTok (facultatif)', 2, false, 'Vues, likes, rétention, commentaires…'),
+      ] });
+    case 'fin:reviewm':
+      if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo, réessaie après.');
+      job.reviews.push({ ...fields, at: now() });
+      enqueue(job, 'learn');
+      return discord.respond(i, 4, { content: `⭐ Merci (${fields.note}/10). Je mets les leçons à jour…` });
+    default:
+      return ephemeral(i, 'Action inconnue.');
   }
-  return { themes: themes.slice(0, 10) };
 }
 
-// ---------- HTTP ----------
-function send(res, code, body) {
-  res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+// Délai dépassé sans réponse : thèmes → les premiers ; storyboard → rendu avec les options recommandées.
+function sweep() {
+  for (const job of jobs.values()) {
+    if (job.status !== 'awaiting' || !job.deadline || job.deadline > Date.now()) continue;
+    if (job.kind === 'themes') {
+      const list = launchVideos(job, job.themes.slice(0, job.nb_videos).map(briefOf));
+      discord.edit(CHANNEL, job.message_id, { components: [] }).catch(() => {});
+      discord.send(CHANNEL, { content: `⏰ Pas de choix : je lance\n${list}` }).catch(() => {});
+    } else {
+      enqueue(job, 'render');
+      discord.edit(CHANNEL, job.storyboard_message_id, { components: [] }).catch(() => {});
+      discord.send(CHANNEL, { content: `⏰ Pas de réponse au storyboard « ${title(job)} » : rendu avec\n${answersText(job)}` }).catch(() => {});
+    }
+  }
 }
+
+// ---------- HTTP (n8n) ----------
+function validate(body) {
+  const kind = body.kind ?? 'video';
+  if (!['video', 'themes'].includes(kind)) return 'kind : "video" ou "themes"';
+  const brief = body.brief ?? '';
+  if (typeof brief !== 'string' || brief.length > 2000) return 'brief : texte de 2000 caractères maximum';
+  if (kind === 'video' && !brief.trim()) return 'brief obligatoire pour une vidéo';
+  const d = body.duration_s ?? 65;
+  if (!Number.isInteger(d) || d < 5 || d > 90) return 'duration_s : entier entre 5 et 90';
+  const n = body.nb_videos ?? 2;
+  if (!Number.isInteger(n) || n < 1 || n > 4) return 'nb_videos : entier entre 1 et 4';
+  if ((body.format ?? '9:16') !== '9:16') return 'format : seul "9:16" est pris en charge';
+  if (!LANGS[body.lang ?? 'en']) return 'lang : "en" ou "fr"';
+  return null;
+}
+
+const reply = (res, code, body) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
 function authorized(req) {
   const a = Buffer.from(req.headers.authorization || '');
@@ -210,52 +473,44 @@ function authorized(req) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
-  if (req.method === 'GET' && url.pathname === '/health') return send(res, 200, { ok: true });
-  if (!authorized(req)) return send(res, 401, { error: 'unauthorized' });
-
+  if (req.method === 'GET' && url.pathname === '/health') return reply(res, 200, { ok: true });
+  if (!authorized(req)) return reply(res, 401, { error: 'unauthorized' });
   if (req.method === 'GET' && url.pathname === '/jobs') {
-    const list = [...jobs.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50);
-    return send(res, 200, list);
-  }
-  const v = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})\/discord\.mp4$/);
-  if (req.method === 'GET' && v && jobs.has(v[1])) {
-    const f = path.join(DATA, v[1], 'discord.mp4');
-    if (!fs.existsSync(f)) return send(res, 404, { error: 'pas de version Discord' });
-    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': fs.statSync(f).size });
-    return fs.createReadStream(f).pipe(res);
+    return reply(res, 200, [...jobs.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50));
   }
   const m = url.pathname.match(/^\/jobs\/([0-9a-f-]{36})$/);
-  if (req.method === 'GET' && m) {
-    const job = jobs.get(m[1]);
-    return job ? send(res, 200, job) : send(res, 404, { error: 'job inconnu' });
-  }
+  if (req.method === 'GET' && m) return jobs.has(m[1]) ? reply(res, 200, jobs.get(m[1])) : reply(res, 404, { error: 'job inconnu' });
   if (req.method === 'POST' && url.pathname === '/jobs') {
     let raw = '';
     req.on('data', (c) => { raw += c; if (raw.length > 50_000) req.destroy(); });
     req.on('end', () => {
       let body;
-      try { body = JSON.parse(raw); } catch { return send(res, 400, { error: 'JSON invalide' }); }
+      try { body = JSON.parse(raw); } catch { return reply(res, 400, { error: 'JSON invalide' }); }
       const err = body && typeof body === 'object' ? validate(body) : 'objet JSON attendu';
-      if (err) return send(res, 400, { error: err });
-      const job = {
-        id: crypto.randomUUID(), kind: body.kind ?? 'video', status: 'queued', created_at: now(),
-        brief: body.brief ?? '', duration_s: body.duration_s ?? 65, format: '9:16', lang: body.lang ?? 'en',
-        character: body.character ?? '',
-      };
-      fs.mkdirSync(path.join(DATA, job.id));
-      jobs.set(job.id, job);
-      save(job);
-      queue.push(job.id);
-      next();
-      send(res, 202, { id: job.id, status: job.status });
+      if (err) return reply(res, 400, { error: err });
+      const kind = body.kind ?? 'video';
+      const job = create({ kind, brief: body.brief ?? '', duration_s: body.duration_s ?? 65, lang: body.lang ?? 'en',
+        ...(kind === 'themes' ? { nb_videos: body.nb_videos ?? 2 } : { answers: {}, notes: [], revisions: [], reviews: [] }) });
+      enqueue(job, kind === 'themes' ? 'themes' : 'plan');
+      reply(res, 202, { id: job.id, status: job.status });
     });
     return;
   }
-  send(res, 404, { error: 'route inconnue' });
+  reply(res, 404, { error: 'route inconnue' });
 });
 
-load();
-purge();
-setInterval(purge, 86_400_000);
-server.listen(3000, '0.0.0.0', () => console.log(`worker prêt, ${jobs.size} job(s) chargés, voix ${VOICE}`));
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
+if (require.main === module) {
+  load();
+  purge();
+  setInterval(purge, 86_400_000);
+  setInterval(sweep, 60_000);
+  discord.api('GET', '/applications/@me').then((app) => {
+    OWNER ||= app.owner && app.owner.id;
+    console.log(`discord : application ${app.name}, seul ${OWNER} peut cliquer`);
+  }).catch((e) => console.error('discord :', e.message));
+  discord.connect(onInteraction);
+  server.listen(3000, '0.0.0.0', () => console.log(`worker prêt, ${jobs.size} job(s) chargés, voix ${VOICE}`));
+  process.on('SIGTERM', () => server.close(() => process.exit(0)));
+}
+
+module.exports = { onInteraction, launchVideos, answersText, contactSheet, jobs, briefOf };

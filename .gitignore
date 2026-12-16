@@ -65,4 +65,5 @@ compose/*/postgres-data/
 compose/*/backups/
 compose/*/tmp/
 compose/*/videos/
+compose/video-factory/music/*/
 compose/*/restauration/

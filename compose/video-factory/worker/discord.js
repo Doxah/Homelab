@@ -36,6 +36,17 @@ const edit = (channel, id, payload) => api('PATCH', `/channels/${channel}/messag
 // Réponse à une interaction (obligatoire sous 3 s). type 4 : message, 6 : accusé sans rien changer,
 // 7 : modifier le message du bouton, 9 : ouvrir une fenêtre de saisie (modal).
 const respond = (i, type, data) => api('POST', `/interactions/${i.id}/${i.token}/callback`, { type, data });
+// Après une réponse différée (type 5 ou 6) : modifier le message de l'interaction (jeton valable 15 min).
+const followup = (i, payload) => api('PATCH', `/webhooks/${i.application_id}/${i.token}/messages/@original`, payload);
+
+// Commande /video du serveur du salon (commande de serveur : disponible tout de suite, contrairement aux globales).
+async function registerCommands(appId, channel) {
+  const { guild_id: guild } = await api('GET', `/channels/${channel}`);
+  await api('PUT', `/applications/${appId}/guilds/${guild}/commands`, [{
+    name: 'video', type: 1, description: 'Lancer une vidéo : idées Notion ou ton propre sujet',
+    options: [{ type: 3, name: 'sujet', description: 'Ton sujet (vide : menu des idées Notion)', required: false, max_length: 1000 }],
+  }]);
+}
 
 // ponytail: pas de reprise de session (RESUME) ni de détection de connexion zombie ; on se ré-identifie à chaque
 // coupure (limite Discord : 1000 par jour). Un clic pendant les quelques secondes de reconnexion est perdu : recliquer.
@@ -70,4 +81,4 @@ function connect(onInteraction) {
   open();
 }
 
-module.exports = { api, send, edit, respond, connect };
+module.exports = { api, send, edit, respond, followup, registerCommands, connect };

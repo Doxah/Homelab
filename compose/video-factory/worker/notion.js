@@ -44,20 +44,72 @@ async function pageText(id, depth = 0) {
 
 const text = (s) => [{ type: 'text', text: { content: s.slice(0, 1900) } }];
 
-// Remplace tout le contenu de la page par le Markdown simple donné (## titre, ### titre, - puce, paragraphe).
-async function replacePage(id, markdown) {
-  id = pageId(id);
-  for (const b of await children(id)) await api('DELETE', `/blocks/${b.id}`);
-  const blocks = markdown.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim()).map((l) => {
-    if (l.startsWith('### ')) return { type: 'heading_3', heading_3: { rich_text: text(l.slice(4)) } };
-    if (l.startsWith('## ')) return { type: 'heading_2', heading_2: { rich_text: text(l.slice(3)) } };
-    if (l.startsWith('# ')) return { type: 'heading_2', heading_2: { rich_text: text(l.slice(2)) } };
-    if (/^\s*[-*] /.test(l)) return { type: 'bulleted_list_item', bulleted_list_item: { rich_text: text(l.replace(/^\s*[-*] /, '')) } };
-    return { type: 'paragraph', paragraph: { rich_text: text(l) } };
-  });
-  for (let i = 0; i < blocks.length; i += 100) {
-    await api('PATCH', `/blocks/${id}/children`, { children: blocks.slice(i, i + 100) });
-  }
+// Markdown simple (## titre, ### titre, - puce, paragraphe) → blocs Notion.
+const mdBlocks = (markdown) => markdown.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim()).map((l) => {
+  if (l.startsWith('### ')) return { type: 'heading_3', heading_3: { rich_text: text(l.slice(4)) } };
+  if (l.startsWith('## ')) return { type: 'heading_2', heading_2: { rich_text: text(l.slice(3)) } };
+  if (l.startsWith('# ')) return { type: 'heading_2', heading_2: { rich_text: text(l.slice(2)) } };
+  if (/^\s*[-*] /.test(l)) return { type: 'bulleted_list_item', bulleted_list_item: { rich_text: text(l.replace(/^\s*[-*] /, '')) } };
+  return { type: 'paragraph', paragraph: { rich_text: text(l) } };
+});
+
+async function append(id, markdown) {
+  const blocks = mdBlocks(markdown);
+  for (let i = 0; i < blocks.length; i += 100) await api('PATCH', `/blocks/${pageId(id)}/children`, { children: blocks.slice(i, i + 100) });
 }
 
-module.exports = { pageId, pageText, replacePage };
+// Remplace tout le contenu de la page.
+async function replacePage(id, markdown) {
+  for (const b of await children(pageId(id))) await api('DELETE', `/blocks/${b.id}`);
+  await append(id, markdown);
+}
+
+// Valeur lisible d'une propriété (titre, texte, URL, case, sélection).
+function prop(p) {
+  if (!p) return '';
+  if (p.type === 'title' || p.type === 'rich_text') return p[p.type].map((t) => t.plain_text).join('');
+  if (p.type === 'select') return p.select ? p.select.name : '';
+  return p[p.type] ?? '';
+}
+
+const page = (id) => api('GET', `/pages/${pageId(id)}`);
+const title = (pg) => prop(Object.values(pg.properties || {}).find((p) => p.type === 'title'));
+
+// Titre + contenu d'une page (une fiche de base de données peut avoir son texte dans le titre).
+async function pageFull(id) {
+  const [pg, body] = await Promise.all([page(id), pageText(id)]);
+  return `${title(pg)}\n${body}`.trim();
+}
+
+async function query(db) {
+  const out = [];
+  let cursor;
+  do {
+    const r = await api('POST', `/databases/${pageId(db)}/query`, cursor ? { start_cursor: cursor } : {});
+    out.push(...r.results);
+    cursor = r.has_more ? r.next_cursor : null;
+  } while (cursor);
+  return out;
+}
+
+// Cases à cocher non cochées d'une page (premier niveau) : la file d'idées.
+async function todos(id) {
+  return (await children(pageId(id))).filter((b) => b.type === 'to_do' && !b.to_do.checked)
+    .map((b) => ({ id: b.id.replace(/-/g, ''), text: b.to_do.rich_text.map((t) => t.plain_text).join('').trim() }))
+    .filter((t) => t.text);
+}
+const check = (blockId) => api('PATCH', `/blocks/${blockId}`, { to_do: { checked: true } });
+
+// Nouvelle fiche dans une base : titre + sélection « Étape » si elle existe, contenu en Markdown simple.
+async function createRow(db, name, etape, markdown) {
+  const schema = await api('GET', `/databases/${pageId(db)}`);
+  const props = {};
+  for (const [k, v] of Object.entries(schema.properties)) {
+    if (v.type === 'title') props[k] = { title: text(name.slice(0, 200)) };
+    if (k === 'Étape' && v.type === 'select' && etape) props[k] = { select: { name: etape } };
+  }
+  return api('POST', '/pages', { parent: { database_id: pageId(db) }, properties: props, children: mdBlocks(markdown).slice(0, 100) });
+}
+const setEtape = (id, etape) => api('PATCH', `/pages/${pageId(id)}`, { properties: { Étape: { select: { name: etape } } } });
+
+module.exports = { pageId, pageText, pageFull, replacePage, append, page, prop, query, todos, check, createRow, setEtape };

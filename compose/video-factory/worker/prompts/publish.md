@@ -2,18 +2,22 @@ Tu travailles seul, sans humain pour répondre : ne pose aucune question, prends
 
 # Mission : le kit de publication TikTok de cette vidéo
 
-Le dossier courant contient une vidéo TikTok **présentée par Bob**, déjà rendue (`out.mp4`) avec ses sources :
-`voice.txt` (le texte dit par Bob), `storyboard.md`, la composition HyperFrames, `caption.txt` (première légende),
-`assets/character/` (images de Bob). Prépare ce qu'il faut pour la publier : titre, description, hashtags, miniature.
+Le dossier courant contient une vidéo TikTok **présentée par {{NAME}}**, déjà rendue (`out.mp4`) avec ses sources :
+`voice.txt` (le texte dit à voix haute), `storyboard.md`, la composition HyperFrames, `caption.txt` (première légende),
+`assets/character/` (images du personnage). Prépare ce qu'il faut pour la publier : titre, description, hashtags, miniature.
 Tout le texte publié est en **{{LANG}}** ; les conseils en français.
 
 <brief>
 {{BRIEF}}
 </brief>
 
-<bob>
+<personnage>
 {{CHARACTER}}
-</bob>
+</personnage>
+
+<direction_artistique>
+{{DA}}
+</direction_artistique>
 
 Leçons tirées des vidéos précédentes (à appliquer) :
 
@@ -63,11 +67,11 @@ Crée `cover.html`, une page fixe de **1080x1920** (pas d'animation, pas de `dat
 `hyperframes snapshot cover.html --at 0 --no-end -o cover` (le dossier `cover/` ne doit contenir que cette capture ;
 le worker en tirera `cover.png`). Regarde le résultat avec Read et corrige jusqu'à ce qu'il soit parfait.
 
-- Bob, bien visible et expressif (image de `assets/character/`, ratio conservé, jamais redessiné), plus un élément
-  visuel du sujet dessiné en SVG/CSS.
+- Le personnage, bien visible et expressif, dans le **même style que la vidéo** (reprends ses éléments depuis la
+  composition : s'il y est redessiné, réutilise ce dessin), plus un élément visuel du sujet.
 - `cover_text` énorme (120 px minimum), très contrasté, 2 à 3 lignes maximum, lisible en vignette sur un téléphone.
 - **Tout l'essentiel dans la zone centrale 1080x1440** (de y = 240 à y = 1680) : la grille du profil TikTok recadre
   la miniature en 3:4. Rien d'important dans les 150 px du côté droit.
-- Palette de Bob (violets, magenta, blanc, contours noirs), sauf si le sujet impose autre chose. Cohérente avec la vidéo.
+- Palette et style de la direction artistique et de la vidéo.
 
 Termine par une ligne de résumé.

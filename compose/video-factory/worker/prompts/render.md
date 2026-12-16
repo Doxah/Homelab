@@ -2,7 +2,7 @@ Tu travailles seul, sans humain pour répondre : ne pose aucune question, prends
 
 # Mission : finaliser et rendre la vidéo (version {{VERSION}})
 
-Le dossier courant contient une vidéo TikTok **présentée par Bob** déjà préparée avec le skill /hyperframes :
+Le dossier courant contient une vidéo TikTok **présentée par {{NAME}}** déjà préparée avec le skill /hyperframes :
 composition, `voice.txt`, `assets/voice.wav`, `storyboard.md`, `questions.json`, `plan.md` (tes notes), et si ce n'est pas
 la première version, les rendus précédents (`out-v*.mp4`). Commence par relire `plan.md`, `storyboard.md` et `questions.json`.
 
@@ -40,10 +40,10 @@ ci-dessous, ignore-les.
 
 1. Applique les choix, les consignes et la retouche. Si le texte change, régénère la voix :
    `hyperframes tts --text-file voice.txt --voice {{VOICE}} --lang {{TTS_LANG}} --output assets/voice.wav --json`
-   et recale la durée (voix + 0,5 à 1 s, **entre 60 et 70 s**) et les sous-titres.
+   et recale la durée (voix + 0,5 à 1 s, **{{DURATION}}**), la musique et les sous-titres.
 2. `hyperframes check --json` jusqu'à zéro erreur ; vérifie les moments modifiés avec `hyperframes snapshot --at …`.
 3. Rends la vidéo **exactement** dans `out.mp4` à la racine du dossier courant : `hyperframes render -o out.mp4`.
-4. Vérifie avec `ffprobe` : 1080x1920, durée entre 60 et 70 s, une piste audio. Corrige et refais le rendu sinon.
+4. Vérifie avec `ffprobe` : 1080x1920, durée conforme, une piste audio. Corrige et refais le rendu sinon.
 
 # Fichiers à écrire
 

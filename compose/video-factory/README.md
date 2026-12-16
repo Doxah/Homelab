@@ -1,20 +1,28 @@
 # video-factory (Mini PC)
 
-Usine à vidéos TikTok verticales **en anglais, de 60 à 70 s, présentées par Bob** (personnage maison), voix off Kokoro « Adam ».
+Usine à vidéos TikTok verticales en anglais, présentées par des **personnages maison** (un par compte TikTok ; pour
+l'instant BOB BREAKS IT DOWN), voix off Kokoro. **Notion est la référence créative** : la base « Personnages » donne pour
+chacun sa fiche, sa direction artistique, ses règles de création (prompt), ses idées, ses leçons et la base où suivre ses
+vidéos ; tout est relu à chaque étape.
 Tout se pilote depuis un salon Discord, avec des menus et des boutons. **Je publie à la main** dans TikTok Studio.
 
-1. **08:00** : n8n lance la journée. Claude Code fait une vraie recherche de tendances (Google Trends, TikTok Creative Center,
-   Reddit, actualité) et le bot poste 10 thèmes notés (🔥 tendance, 🎯 adéquation à Bob).
+1. **`/video`** dans #video-factory : menu des 5 prochaines idées non cochées de la page d'idées du personnage
+   (🔀 pour les 5 suivantes, ✍️ pour mon propre sujet, ou directement `/video sujet:…`). Plusieurs personnages actifs :
+   il demande lequel. L'idée choisie est cochée dans Notion et une fiche est créée dans sa base « Vidéos » (Étape
+   « En production ») : **chaque choix y est noté** (consignes, réponses au storyboard, retouches, kit, avis) et l'étape suit
+   (« À vérifier » après rendu).
+   **08:00** (en plus) : n8n lance la journée. Claude Code fait une vraie recherche de tendances (Google Trends, TikTok Creative Center,
+   Reddit, actualité) et le bot poste 10 thèmes notés (🔥 tendance, 🎯 adéquation au personnage).
 2. **Choix** : menu « Choisis 2 thèmes », ou bouton « Mes propres sujets » (fenêtre de saisie). Sans choix sous 4 h : les 2 premiers.
 3. **Storyboard** (environ 5 min par vidéo) : script, déroulé, direction artistique, sons, planche de 6 images clés, et
    2 à 4 **questions** en menus (histoire, style, effets sonores…), avec l'option recommandée présélectionnée.
    Boutons : ✅ Valider (rendu), ✏️ Ajouter une consigne, 🔄 Revoir le storyboard. Sans réponse sous 4 h : rendu avec les options recommandées.
 4. **Vidéo** (environ 10 min) : aperçu MP4, légende et hashtags, chemin de l'original 1080p à publier.
    🔁 Retoucher (fenêtre de saisie, autant de fois que voulu ; les versions précédentes restent en `out-vN.mp4`).
-5. 📤 **Publier** : Claude prépare le kit (titre, description, hashtags à copier, miniature 1080x1920 avec Bob, conseils
+5. 📤 **Publier** : Claude prépare le kit (titre, description, hashtags à copier, miniature 1080x1920 avec le personnage, conseils
    de publication) ; 🔄 pour le refaire avec une consigne. Je publie à la main dans TikTok Studio (`out.mp4` + `cover.png`).
 6. ⭐ **Donner mon avis** : note, ce qui marche, ce qui ne marche pas, résultats TikTok. Claude en tire des règles et réécrit
-   la page Notion **« Bob — leçons »**, relue à chaque recherche de thèmes, storyboard et rendu. La page reste modifiable à la main.
+   la page de leçons du personnage dans Notion (BOB : « Bob — leçons »), relue à chaque recherche de thèmes, storyboard et rendu. La page reste modifiable à la main.
 
 ```
 n8n (08:00) ──POST /jobs {kind: themes}──► worker ══ bot Discord (gateway WebSocket SORTANT + API REST) ══ salon #video-factory
@@ -27,7 +35,7 @@ worker : claude -p themes.md (web) → plan.md (HyperFrames, voix, snapshot) →
 | Accès | **Aucun port publié.** n8n le joint sur le réseau interne `video-factory-n8n` (`Authorization: Bearer <WORKER_TOKEN>`). Discord : connexion sortante |
 | Sortie | `./videos/<id>/` : `out.mp4` (original 1080p), `discord.mp4` (aperçu ≤ 9,5 Mo), `caption.txt`, `storyboard.md`, `storyboard/`, `questions.json`, `job.json` (état), `claude.log`, sources HTML. Purge après 30 jours |
 | Secrets | `secrets.sops.env` : `CLAUDE_CODE_OAUTH_TOKEN`, `WORKER_TOKEN`, `DISCORD_BOT_TOKEN`, `NOTION_TOKEN` |
-| Réglages | `compose.yaml` : salon Discord, comptes autorisés (`DISCORD_ALLOWED_IDS`), pages Notion, délai sans réponse (`CHOICE_TIMEOUT_MIN`). n8n, nœud *Réglages* : `nb_videos` (1 à 4), `duree_s`, `langue`, `orientation` |
+| Réglages | Notion, base « Personnages » (colonnes : Actif, Fiche, Direction artistique, Prompt, Idées, Leçons, Vidéos, Voix Kokoro, Images, Musique, Durée). `compose.yaml` : salon Discord, comptes autorisés (`DISCORD_ALLOWED_IDS`), `NOTION_DB_PERSONNAGES`, délai sans réponse (`CHOICE_TIMEOUT_MIN`). n8n, nœud *Réglages* : `nb_videos` (1 à 4), `duree_s`, `langue`, `orientation` |
 | Workflow | [`n8n/workflow-video-factory.json`](n8n/workflow-video-factory.json), généré par [`n8n/generer-workflow.py`](n8n/generer-workflow.py) (modifier le script, pas le JSON) |
 
 ## Choix
@@ -40,7 +48,9 @@ worker : claude -p themes.md (web) → plan.md (HyperFrames, voix, snapshot) →
 | Storyboard | Composition complète + `hyperframes snapshot`, sans rendu MP4 | Je valide en 5 min ce qui coûterait 10 min de rendu ; le rendu repart du travail existant |
 | CLI HyperFrames | Binaire global figé, jamais `npx` | Le lanceur des skills (`plugin-cli.mjs`) téléchargerait à chaque fois la dernière version publiée sur npm |
 | Voix | Kokoro `am_adam`, en local (`hyperframes tts`), modèle préchargé dans l'image | Gratuit, rien ne sort |
-| Présentateur | Bob : images dans [`templates/bob/`](templates/bob/), fiche dans Notion lue par le worker à chaque tâche | Modifier la fiche Notion suffit |
+| Personnages | Base Notion « Personnages » ; images dans `templates/<Images>/` (Git), musiques dans `music/<Musique>/` (hors Git) | Ajouter un compte = une ligne Notion + ses images, sans toucher au code |
+| Style | Règles de création du personnage (BOB : « Prompt Officiel a utiliser », pixel art) > direction artistique > fiche | Ses parties propres à Codex/OmniVoice sont remplacées par HyperFrames et Kokoro ([`regles-video.md`](worker/prompts/regles-video.md)) |
+| Musique | Pistes libres de droits déposées à la main ([`music/README.md`](music/README.md)), mixées sous la voix | Aucune génération (HeyGen exige un compte), aucune piste sous copyright |
 | Sons | Effets livrés avec HyperFrames (`media-use`, licence Pixabay), copiés dans `assets/sfx/`. Pas de musique | Aucune ressource sous copyright. La musique s'ajoute dans TikTok (son tendance) |
 | Prompts, images | Montés en lecture seule (`./worker/prompts`, `./templates`) | Un `git pull` suffit, sans reconstruire (relus à chaque tâche). Le code (`server.js`, `discord.js`, `notion.js`) est dans l'image : **reconstruire** |
 | `read_only` | `false` (exception au [modèle](../_modele/README.md)) | Claude Code, HyperFrames et Chromium écrivent dans le dossier personnel et les caches |
@@ -59,9 +69,10 @@ Chemins : dépôt dans `~/Homelab` sur le Mini PC. Prérequis : stacks `traefik`
    *Embed Links*, *Attach Files*, *Read Message History* ; inviter le bot, l'ajouter au salon privé. ID du salon (mode
    développeur → clic droit → *Copier l'identifiant*) dans `DISCORD_CHANNEL_ID` de `compose.yaml`.
 3. **Notion** : <https://www.notion.so/profile/integrations> → intégration interne, capacités **Read content,
-   Update content, Insert content**. Secret `ntn_…` dans `NOTION_TOKEN`. Sur la page de Bob et sur une page
-   « Bob — leçons » (vide au départ) : `•••` → *Connections* → ajouter l'intégration. IDs (32 caractères hexa de l'URL)
-   dans `NOTION_PAGE_BOB` et `NOTION_PAGE_LECONS` de `compose.yaml`.
+   Update content, Insert content**. Secret `ntn_…` dans `NOTION_TOKEN`. Connecter l'intégration (`•••` → *Connections*)
+   à la base **« Personnages »** et à l'espace de chaque personnage (BOB : « Studio BOB — espace projet », ses sous-pages
+   et bases en héritent ; vérifier que la fiche, la page « Production & automatisation » et les leçons suivent).
+   ID de la base (32 caractères hexa de l'URL) dans `NOTION_DB_PERSONNAGES` de `compose.yaml`.
 4. **Redémarrer n8n** (réseau `video-factory-n8n`, autorisation SSRF du worker), puis le dossier de sortie, puis le worker :
    ```bash
    cd ~/Homelab
@@ -82,8 +93,11 @@ Chemins : dépôt dans `~/Homelab` sur le Mini PC. Prérequis : stacks `traefik`
 - **Publier l'original** `compose/video-factory/videos/<id>/out.mp4`, pas l'aperçu Discord (720p si l'original dépasse 9,5 Mo).
 - **Avis** : après publication, revenir au bout de quelques jours sur ⭐ avec les vues et la rétention : les résultats
   réels pèsent plus que l'impression dans les leçons.
-- **Leçons** : la page Notion est réécrite à chaque avis, mes ajouts manuels y sont gardés en priorité.
-- **Bob** : fiche dans Notion ; nouvelles images dans `templates/bob/` (PNG détouré idéal), commit, push, `git pull`.
+- **Leçons** : la page de leçons est réécrite à chaque avis, mes ajouts manuels y sont gardés en priorité.
+- **Personnages** : tout se règle dans Notion. Nouveau personnage : une ligne « Personnages » (Actif coché) avec ses pages,
+  ses images dans `templates/<nom>/` (commit, push, `git pull`) et ses musiques dans `music/<nom>/` sur le Mini PC.
+- **Idées** : la page d'idées est une liste de cases à cocher « Titre — accroche… » ; seules les cases non cochées du premier
+  niveau sont proposées, dans l'ordre de la page.
 
 ### Lancer à la main (test)
 Depuis le conteneur n8n, le seul à pouvoir joindre le worker :
@@ -104,9 +118,9 @@ docker exec n8n node -e "fetch('http://video-factory-worker:3000/jobs',{method:'
 Tâches : `themes` → `themes.json` valide ; `plan` → `storyboard/*.png` + `questions.json` ; `render` → `out.mp4` 1080x1920
 (`ffprobe`) ; `learn` → `lecons.md` ; `publish` → `kit.json` + capture dans `cover/` (copiée en `cover.png`). Timeout dur par tâche : 30 min (`JOB_TIMEOUT_MIN`), tout le groupe de processus est tué.
 Après un redémarrage, les tâches en attente ou en cours sont relancées (2 fois au plus) ; les délais de 4 h sont conservés.
-Prompts dans [`worker/prompts/`](worker/prompts/) ; `regles-video.md` (règles HyperFrames, Bob, visuel, sons) est inclus
+Prompts dans [`worker/prompts/`](worker/prompts/) ; `regles-video.md` (règles HyperFrames, personnage et règles Notion, format, sons) est inclus
 dans `plan.md` et `render.md` par `{{> regles-video.md}}`. Variables : `{{BRIEF}}`, `{{CHARACTER}}`, `{{LEARNINGS}}`,
-`{{RECENT}}`, `{{ANSWERS}}`, `{{NOTES}}`, `{{REVISION}}`, `{{REVIEW}}`, `{{DURATION}}`, `{{LANG}}`, `{{TTS_LANG}}`, `{{VOICE}}`, `{{DATE}}`, `{{NB}}`, `{{VERSION}}`.
+`{{RECENT}}`, `{{NAME}}`, `{{ACCOUNT}}`, `{{DA}}`, `{{RULES}}`, `{{ANSWERS}}`, `{{NOTES}}`, `{{REVISION}}`, `{{REVIEW}}`, `{{DURATION}}`, `{{LANG}}`, `{{TTS_LANG}}`, `{{VOICE}}`, `{{DATE}}`, `{{NB}}`, `{{VERSION}}`.
 
 ## Renouveler le jeton Claude
 Valable **1 an**. Symptôme : toutes les tâches échouent (message ❌ dans Discord), 401 dans `claude.log`. Refaire l'étape 1,
@@ -132,8 +146,10 @@ less compose/video-factory/videos/<id>/claude.log        # sortie de claude -p (
 | « Pas autorisé. » en cliquant | Compte absent de `DISCORD_ALLOWED_IDS` (`compose.yaml`) et qui n'est pas le propriétaire de l'application, ou autre salon |
 | « Échec de l'interaction » dans Discord | Worker arrêté ou en reconnexion au gateway : recliquer quelques secondes plus tard |
 | Rien posté, 403 / `50013` dans les logs | Le bot n'a pas accès au salon ou pas la permission (envoi, fichiers, liens intégrés) |
-| Leçons non écrites, `Notion … 403` | Intégration sans *Update/Insert content*, ou page « Bob — leçons » non connectée |
-| Bob ne correspond pas à sa fiche | `Notion … 404` dans les logs : page non connectée à l'intégration |
+| Leçons non écrites, fiche vidéo absente, idée pas cochée (`Notion … 403`) | Intégration sans *Update/Insert content*, ou page non connectée à l'intégration |
+| `/video` : « Lecture Notion impossible » (404) | Base « Personnages » ou page d'idées non connectée à l'intégration |
+| `/video` n'apparaît pas | Logs : « commande /video enregistrée » absent → réinviter le bot avec le scope `applications.commands` |
+| Le personnage ne suit pas sa fiche ou ses règles | `Notion … 404` dans les logs : page non connectée à l'intégration |
 | `aucune image clé dans storyboard/` | Claude n'a pas lancé `hyperframes snapshot` : fin de `claude.log` |
 | `timeout de 30 min dépassé` | Rendu trop long ou agent bloqué : monter `JOB_TIMEOUT_MIN` |
 | Limite d'usage dans `claude.log` | Quota de l'abonnement atteint : attendre, ou baisser `nb_videos` |
@@ -148,4 +164,4 @@ less compose/video-factory/videos/<id>/claude.log        # sortie de claude -p (
   salon configuré : leurs saisies deviennent des consignes pour Claude, n'y ajouter que des personnes de confiance.
 - Les thèmes viennent du web : un texte piégé pourrait influencer une vidéo (injection de prompt). Limites : les tâches vidéo
   n'ont pas le web, ne lancent que `hyperframes` et `ffprobe` dans un conteneur jetable, et je valide le storyboard et la vidéo.
-- Le jeton Notion peut réécrire les pages partagées avec l'intégration : ne lui partager que la fiche de Bob et les leçons.
+- Le jeton Notion peut réécrire les pages partagées avec l'intégration : ne lui partager que la base « Personnages » et les espaces des personnages.

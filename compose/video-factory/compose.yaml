@@ -5,7 +5,7 @@
 services:
   worker:
     build: ./worker
-    image: video-factory-worker:1.2.0          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
+    image: video-factory-worker:1.3.0          # image locale, construite depuis ./worker (versions figées dans le Dockerfile)
     container_name: video-factory-worker       # nom autorisé dans N8N_SSRF_ALLOWED_HOSTNAMES de la stack n8n
     restart: unless-stopped
 
@@ -41,10 +41,10 @@ services:
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:?secret manquant}
       DISCORD_CHANNEL_ID: "1582387254985363466"   # salon #video-factory
       DISCORD_ALLOWED_IDS: "363245808759603200"  # comptes autorisés à cliquer, séparés par des virgules (le propriétaire de l'application l'est toujours) gitleaks:allow (ID public)
-      # Notion : fiche de Bob (lecture) et leçons apprises (lecture + réécriture). Sans NOTION_TOKEN : textes par défaut.
-      NOTION_TOKEN: ${NOTION_TOKEN:-}
-      NOTION_PAGE_BOB: eeb30b8eec49833891f981883bc1452f      # « BOB personnage plaquettes »
-      NOTION_PAGE_LECONS: 43730b8eec498059b483f883edb0f387   # « Bob — leçons » (ID ou URL), réécrite après chaque avis
+      # Notion : base « Personnages » (une ligne par personnage / compte TikTok : fiche, DA, prompt, idées, leçons,
+      # base des fiches vidéo). L'intégration doit avoir accès à la base et à toutes les pages qu'elle référence.
+      NOTION_TOKEN: ${NOTION_TOKEN:?secret manquant}
+      NOTION_DB_PERSONNAGES: 43830b8eec49810892ffd06df223612e
       CHOICE_TIMEOUT_MIN: "240"                # sans réponse (thèmes, storyboard) : choix par défaut au bout de 4 h
       JOB_TIMEOUT_MIN: "30"                    # timeout dur par job (agent + rendu d'une vidéo de ~65 s)
       RETENTION_DAYS: "30"                     # dossiers de jobs supprimés au-delà
@@ -53,7 +53,8 @@ services:
 
     volumes:
       - ./videos:/data/videos                  # un sous-dossier par job : job.json, claude.log, out.mp4, caption.txt
-      - ./templates:/app/templates:ro          # images du présentateur (Bob), copiées dans assets/character/ de chaque job
+      - ./templates:/app/templates:ro          # images des personnages (un sous-dossier chacun, colonne « Images » dans Notion)
+      - ./music:/app/music:ro                  # musiques libres de droits (un sous-dossier par personnage, colonne « Musique »), hors Git
       - ./worker/prompts:/app/prompts:ro       # prompts modifiables sans reconstruire l'image (git pull suffit)
 
 networks:

@@ -2,7 +2,7 @@ Tu travailles seul, sans humain pour répondre : ne pose aucune question.
 
 # Mission : mettre à jour les leçons de la chaîne
 
-Le producteur vient de donner son avis sur une vidéo de Bob. Transforme cet avis en règles réutilisables pour les
+Le producteur vient de donner son avis sur une vidéo de {{NAME}}. Transforme cet avis en règles réutilisables pour les
 prochaines vidéos (choix des thèmes, script, visuel, sons), et fusionne-les avec les leçons existantes.
 
 Leçons actuelles (page Notion que le producteur peut aussi modifier à la main : ses ajouts priment) :

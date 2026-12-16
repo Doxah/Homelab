@@ -1,5 +1,6 @@
 // Worker video-factory : bot Discord + file de tâches (concurrence 1) qui lance Claude Code en mode headless (claude -p).
-// Cycle : thèmes → choix (menu Discord) → storyboard + questions → validation → rendu → retouches → avis → leçons (Notion).
+// Cycle : /video (idées Notion) ou thèmes du jour → storyboard + questions → rendu → retouches → kit → avis → leçons.
+// Personnages (un par compte TikTok) : base Notion « Personnages » (fiche, DA, prompt, idées, leçons, fiches vidéo).
 // API (n8n) : GET /health, POST /jobs, GET /jobs, GET /jobs/:id (Bearer WORKER_TOKEN sauf /health). Voir ../README.md.
 // Aucune dépendance npm : bibliothèque standard de Node 22 (fetch, WebSocket, FormData).
 'use strict';
@@ -19,7 +20,8 @@ const TIMEOUT_MS = Number(env.JOB_TIMEOUT_MIN || 30) * 60_000;
 const CHOICE_MS = Number(env.CHOICE_TIMEOUT_MIN || 240) * 60_000;
 const RETENTION_DAYS = Number(env.RETENTION_DAYS || 30);
 const VOICE = env.TTS_VOICE || 'am_adam';
-const TEMPLATES = env.TEMPLATES_DIR || '/app/templates';
+const TEMPLATES = env.TEMPLATES_DIR || '/app/templates';   // images des personnages, un sous-dossier chacun
+const MUSIC = env.MUSIC_DIR || '/app/music';               // musiques libres de droits, un sous-dossier par personnage
 const SFX = '/home/node/.claude/skills/media-use/audio/assets/sfx';   // effets livrés avec HyperFrames (licence Pixabay)
 const CHANNEL = env.DISCORD_CHANNEL_ID;
 // Comptes autorisés à cliquer : le propriétaire de l'application Discord (lu au démarrage) + DISCORD_ALLOWED_IDS.
@@ -116,13 +118,36 @@ function fail(job, error, task = job.task) {
   }).catch((e) => console.error('discord :', e.message));
 }
 
-// ---------- contexte des prompts ----------
-async function notionText(page, fallback) {
-  if (!env.NOTION_TOKEN || !page) return fallback;
-  try { return (await notion.pageText(page)).trim() || fallback; } catch (e) {
+// ---------- personnages (Notion) ----------
+async function notionText(fn, id, fallback) {
+  if (!env.NOTION_TOKEN || !id) return fallback;
+  try { return (await fn(id)).trim() || fallback; } catch (e) {
     console.error('notion :', e.message);
     return fallback;
   }
+}
+
+function persoFrom(row) {
+  const p = (k) => String(notion.prop(row.properties[k]) || '').trim();
+  return { id: notion.pageId(row.id), nom: p('Nom'), actif: row.properties.Actif?.checkbox === true, compte: p('Compte TikTok'),
+    fiche: p('Fiche'), da: p('Direction artistique'), prompt: p('Prompt'), idees: p('Idées'), lecons: p('Leçons'), videos: p('Vidéos'),
+    voix: p('Voix Kokoro') || VOICE, images: p('Images'), musique: p('Musique'), duree: p('Durée') };
+}
+const persos = async () => (await notion.query(env.NOTION_DB_PERSONNAGES)).map(persoFrom).filter((x) => x.actif);
+// Personnage du job, ou le premier actif (anciens jobs, thèmes du jour lancés par n8n).
+async function persoOf(job) {
+  if (job.perso) return persoFrom(await notion.page(job.perso));
+  const [first] = await persos();
+  if (!first) throw new Error('aucun personnage actif dans la base Notion « Personnages »');
+  return first;
+}
+
+// Fiche vidéo Notion : chaque choix y est noté (et l'étape mise à jour). Sans fiche ou en cas d'erreur : log seulement.
+function note(job, markdown, etape) {
+  if (!job.notion_page) return;
+  const day = now().slice(0, 16).replace('T', ' ');
+  Promise.all([notion.append(job.notion_page, markdown.replace(/^### /, `### ${day} — `)), etape && notion.setEtape(job.notion_page, etape)])
+    .catch((e) => console.error('notion (fiche vidéo) :', e.message));
 }
 
 function recentTopics() {
@@ -138,14 +163,20 @@ function answersText(job) {
   }).join('\n') || '(aucune question)';
 }
 
-async function context(job, task) {
+async function context(job, task, perso) {
   const lang = LANGS[job.lang || 'en'];
   const review = (job.reviews || []).at(-1) || {};
+  const [character, da, rules, learnings] = await Promise.all([
+    notionText(notion.pageText, perso.fiche, '(fiche indisponible : se fier aux images de assets/character/)'),
+    task === 'learn' ? '' : notionText(notion.pageText, perso.da, '(pas de page de direction artistique)'),
+    task === 'learn' ? '' : notionText(notion.pageFull, perso.prompt, '(pas de règles de création)'),
+    notionText(notion.pageText, perso.lecons, '(aucune leçon pour l\'instant)'),
+  ]);
   return {
-    BRIEF: job.brief || '', DURATION: String(job.duration_s || 65), FORMAT: job.format, NB: String(job.nb_videos || 2),
-    LANG: lang.name, TTS_LANG: lang.tts, VOICE, DATE: job.created_at.slice(0, 10),
-    CHARACTER: task === 'learn' ? '' : await notionText(env.NOTION_PAGE_BOB, '(fiche indisponible : se fier aux images de assets/character/)'),
-    LEARNINGS: await notionText(env.NOTION_PAGE_LECONS, '(aucune leçon pour l\'instant)'),
+    BRIEF: job.brief || '', FORMAT: job.format, NB: String(job.nb_videos || 2),
+    LANG: lang.name, TTS_LANG: lang.tts, VOICE: perso.voix, DATE: job.created_at.slice(0, 10),
+    NAME: perso.nom, ACCOUNT: perso.compte || perso.nom, DURATION: perso.duree || 'selon les règles de création',
+    CHARACTER: character, DA: da, RULES: rules, LEARNINGS: learnings,
     RECENT: recentTopics(),
     ANSWERS: answersText(job),
     NOTES: (job.notes || []).map((n) => `- ${n}`).join('\n') || '(aucune)',
@@ -163,16 +194,20 @@ async function runTask(job, task) {
   const dir = dirOf(job);
   Object.assign(job, { status: 'running', task, started_at: now() });
   save(job);
+  const perso = await persoOf(job);
+  const vars = await context(job, task, perso);
+  if (task === 'learn') job.lecons_page = perso.lecons;
   if (task === 'plan') {
-    if (fs.existsSync(TEMPLATES)) fs.cpSync(TEMPLATES, path.join(dir, 'assets', 'character'), { recursive: true });
-    if (fs.existsSync(SFX)) fs.cpSync(SFX, path.join(dir, 'assets', 'sfx'), { recursive: true });
+    const copy = (src, dest) => fs.existsSync(src) && fs.cpSync(src, path.join(dir, 'assets', dest), { recursive: true });
+    copy(path.join(TEMPLATES, perso.images || ''), 'character');
+    copy(path.join(MUSIC, perso.musique || '-'), 'music');
+    copy(SFX, 'sfx');
     fs.rmSync(path.join(dir, 'storyboard'), { recursive: true, force: true });
   }
   if (task === 'publish') fs.rmSync(path.join(dir, 'cover'), { recursive: true, force: true });
   if (task === 'render' && fs.existsSync(path.join(dir, 'out.mp4'))) {   // retouche : on garde la version précédente
     fs.renameSync(path.join(dir, 'out.mp4'), path.join(dir, `out-v${job.version || 1}.mp4`));
   }
-  const vars = await context(job, task);
   const prompt = fs.readFileSync(path.join(PROMPTS, TASKS[task].prompt), 'utf8')
     .replace(/{{> ([\w-]+\.md)}}/g, (m, f) => fs.readFileSync(path.join(PROMPTS, f), 'utf8'))   // blocs communs
     .replace(/{{(\w+)}}/g, (m, k) => vars[k] ?? m);   // remplacement unique : le brief n'est pas réinterprété
@@ -216,6 +251,7 @@ function claude(dir, prompt, tools) {
 
 // ---------- étapes ----------
 async function afterThemes(job, dir) {
+  job.perso_cache = await persoOf(job).catch(() => null);
   const themes = JSON.parse(fs.readFileSync(path.join(dir, 'themes.json'), 'utf8'));
   if (!Array.isArray(themes) || !themes.length || !themes.every((t) => typeof t.title === 'string')) {
     throw new Error('themes.json invalide : tableau d\'objets { title, angle, hook, why_now, scores } attendu');
@@ -243,13 +279,23 @@ async function afterThemes(job, dir) {
 
 const briefOf = (t) => `${t.title}\nAngle: ${t.angle || ''}${t.hook ? `\nHook: ${t.hook}` : ''}`;
 
+// Nouvelle vidéo : job + fiche dans la base « Vidéos » du personnage (en arrière-plan), puis storyboard.
+function startVideo(perso, brief, origine, extra = {}) {
+  const v = create({ kind: 'video', perso: perso && perso.id, brief: brief.slice(0, 2000), lang: 'en',
+    answers: {}, notes: [], revisions: [], reviews: [], ...extra });
+  enqueue(v, 'plan');
+  if (perso && perso.videos && env.NOTION_TOKEN) {
+    notion.createRow(perso.videos, title(v), 'En production',
+      `Personnage : ${perso.nom}\nOrigine : ${origine}\nDossier : compose/video-factory/videos/${v.id}/\n## Sujet\n${brief}\n## Choix et suivi`)
+      .then((pg) => { v.notion_page = notion.pageId(pg.id); save(v); })
+      .catch((e) => console.error('notion (création fiche vidéo) :', e.message));
+  }
+  return v;
+}
+
 function launchVideos(themesJob, briefs) {
-  const ids = briefs.map((brief) => {
-    const v = create({ kind: 'video', run_id: themesJob.id, brief: brief.slice(0, 2000), duration_s: themesJob.duration_s,
-      lang: themesJob.lang, answers: {}, notes: [], revisions: [], reviews: [] });
-    enqueue(v, 'plan');
-    return v.id;
-  });
+  const perso = themesJob.perso_cache;
+  const ids = briefs.map((brief) => startVideo(perso, brief, 'thèmes du jour', { run_id: themesJob.id }).id);
   Object.assign(themesJob, { status: 'done', video_ids: ids, deadline: null, finished_at: now() });
   save(themesJob);
   return briefs.map((b, i) => `${i + 1}. ${b.split('\n')[0]}`).join('\n');
@@ -318,6 +364,8 @@ async function afterRender(job, dir) {
   }, job.discord_video ? [path.join(dir, 'discord.mp4')] : []);
   Object.assign(job, { status: 'done', final_message_id: msg.id, finished_at: now(), deadline: null });
   save(job);
+  note(job, `### Vidéo v${job.version} rendue (${job.video_duration_s} s)\n- Fichier : compose/video-factory/videos/${job.id}/out.mp4` +
+    (changes ? `\n- Changements : ${changes}` : '') + (job.caption ? `\n- Légende : ${job.caption}` : ''), 'À vérifier');
 }
 
 // Kit de publication : titre, description, hashtags (kit.json) et miniature 1080x1920 (cover.png), à copier dans TikTok Studio.
@@ -345,12 +393,14 @@ async function afterPublish(job, dir) {
   }, [jpg]);
   Object.assign(job, { status: 'done', kit_message_id: msg.id });
   save(job);
+  note(job, `### Kit de publication\n- Titre : ${kit.title}\n- Description : ${kit.description.replace(/\n/g, ' ')}\n- Hashtags : ${tags}` +
+    (kit.tips ? `\n- Conseils : ${kit.tips}` : ''));
 }
 
 async function afterLearn(job, dir) {
   const lecons = readIf(path.join(dir, 'lecons.md')).trim();
   if (!lecons) throw new Error('lecons.md absent');
-  if (env.NOTION_TOKEN && env.NOTION_PAGE_LECONS) await notion.replacePage(env.NOTION_PAGE_LECONS, lecons);
+  if (env.NOTION_TOKEN && job.lecons_page) await notion.replacePage(job.lecons_page, lecons);
   const resume = readIf(path.join(dir, 'lecon-resume.txt')).trim();
   await discord.send(CHANNEL, {
     content: `📚 **Leçons mises à jour** après ton avis sur « ${title(job)} »\n${resume.slice(0, 800)}`,
@@ -398,7 +448,9 @@ const close = (i, line) => discord.respond(i, 7, { content: `${i.message.content
 async function onInteraction(i) {
   const user = ((i.member && i.member.user) || i.user || {}).id;
   if (i.channel_id !== CHANNEL || !ALLOWED.has(user)) return ephemeral(i, 'Pas autorisé.');
+  if (i.type === 2 && i.data.name === 'video') return slashVideo(i);
   const [scope, action, id, extra] = String((i.data && i.data.custom_id) || '').split(':');
+  if (scope === 'vf') return onVideoMenu(i, action, id, Number(extra) || 0);
   const job = jobs.get(id);
   if (!job) return ephemeral(i, 'Job inconnu (supprimé après 30 jours ?).');
   const fields = Object.fromEntries((i.data.components || []).flatMap((r) => r.components).map((c) => [c.custom_id, String(c.value || '').trim()]));
@@ -430,14 +482,17 @@ async function onInteraction(i) {
     case 'sb:notem':
       job.notes.push(fields.note);
       save(job);
+      note(job, `### Consigne ajoutée\n- ${fields.note}`);
       return ephemeral(i, `✏️ Noté : « ${fields.note.slice(0, 300)} ». Clique sur **Valider** (appliquée au rendu) ou **Revoir le storyboard**.`);
     case 'sb:replan':
       if (!waiting) return ephemeral(i, 'Déjà lancé.');
       enqueue(job, 'plan');
+      note(job, `### Storyboard revu\n${answersText(job)}`);
       return close(i, '🔄 **Nouveau storyboard en préparation** (~5 min).');
     case 'sb:go':
       if (!waiting) return ephemeral(i, 'Déjà lancé.');
       enqueue(job, 'render');
+      note(job, `### Storyboard validé\n${answersText(job)}`);
       return close(i, `🎬 **Rendu lancé** (~10 min) :\n${answersText(job)}`);
     case 'fin:publish':
       if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo.');
@@ -450,6 +505,7 @@ async function onInteraction(i) {
     case 'pub:redom':
       if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo.');
       if (fields.change) (job.publish_notes ||= []).push(fields.change);
+      if (fields.change) note(job, `### Kit à refaire\n- ${fields.change}`);
       enqueue(job, 'publish');
       return discord.respond(i, 4, { content: `🔄 Nouveau kit en préparation${fields.change ? ` : ${fields.change.slice(0, 300)}` : ''}.` });
     case 'fin:retouch':
@@ -459,6 +515,7 @@ async function onInteraction(i) {
       if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo.');
       job.revisions.push(fields.change);
       enqueue(job, 'render');
+      note(job, `### Retouche demandée (v${(job.version || 1) + 1})\n- ${fields.change}`, 'En production');
       return discord.respond(i, 4, { content: `🔁 **Retouche lancée** (v${(job.version || 1) + 1}, ~10 min) : ${fields.change.slice(0, 500)}` });
     case 'fin:review':
       return discord.respond(i, 9, { custom_id: `fin:reviewm:${id}`, title: 'Ton avis sur la vidéo', components: [
@@ -471,9 +528,83 @@ async function onInteraction(i) {
       if (['queued', 'running'].includes(job.status)) return ephemeral(i, 'Une tâche est déjà en cours sur cette vidéo, réessaie après.');
       job.reviews.push({ ...fields, at: now() });
       enqueue(job, 'learn');
+      note(job, `### Avis : ${fields.note}/10\n- Ce qui marche : ${fields.bien}\n- Ce qui ne marche pas : ${fields.moins || '-'}\n- Résultats TikTok : ${fields.stats || '-'}`);
       return discord.respond(i, 4, { content: `⭐ Merci (${fields.note}/10). Je mets les leçons à jour…` });
     default:
       return ephemeral(i, 'Action inconnue.');
+  }
+}
+
+// ---------- /video : idées Notion du personnage → lancement ----------
+const fieldsOf = (i) => Object.fromEntries((i.data.components || []).flatMap((r) => r.components).map((c) => [c.custom_id, String(c.value || '').trim()]));
+// « Titre — accroche… » (format de la page d'idées) → titre court + reste.
+const splitIdea = (t) => { const [head, ...rest] = t.split(' — '); return { name: head.trim(), rest: rest.join(' — ').trim() }; };
+
+async function ideasMessage(perso, offset) {
+  const all = await notion.todos(perso.idees);
+  if (!all.length) return { content: `Plus aucune idée non cochée dans la page d'idées de **${perso.nom}**.`, components: [] };
+  const start = offset < all.length ? offset : 0;
+  const ideas = all.slice(start, start + 5);
+  return {
+    content: `🎬 **${perso.nom}** : choisis une idée (${start + 1} à ${start + ideas.length} sur ${all.length}), ou propose ton sujet.`,
+    components: [
+      { type: 1, components: [{ type: 3, custom_id: `vf:idea:${perso.id}:${start}`, placeholder: 'Choisis une idée',
+        options: ideas.map((x) => { const { name, rest } = splitIdea(x.text);
+          return { label: name.slice(0, 100), value: x.id, description: rest.slice(0, 100) || undefined }; }) }] },
+      { type: 1, components: [
+        ...(all.length > 5 ? [{ type: 2, style: 2, label: 'Autres idées', emoji: { name: '🔀' }, custom_id: `vf:more:${perso.id}:${start + 5}` }] : []),
+        { type: 2, style: 2, label: 'Mon sujet', emoji: { name: '✍️' }, custom_id: `vf:free:${perso.id}` },
+      ] },
+    ],
+  };
+}
+
+async function slashVideo(i) {
+  const sujet = String((i.data.options || []).find((o) => o.name === 'sujet')?.value || '').trim();
+  await discord.respond(i, 5);   // réponse différée : Notion peut prendre plus de 3 s
+  try {
+    const list = await persos();
+    if (!list.length) return discord.followup(i, { content: 'Aucun personnage actif dans la base Notion « Personnages ».' });
+    if (sujet && list.length === 1) {
+      startVideo(list[0], sujet, '/video (sujet libre)');
+      return discord.followup(i, { content: `✅ **C'est parti** avec ${list[0].nom} : ${sujet.slice(0, 500)}\nStoryboard dans ~5 min.` });
+    }
+    if (list.length === 1) return discord.followup(i, await ideasMessage(list[0], 0));
+    return discord.followup(i, { content: '🎭 Quel personnage ?', components: [{ type: 1, components: [{ type: 3, custom_id: 'vf:perso',
+      placeholder: 'Choisis un personnage', options: list.map((x) => ({ label: x.nom.slice(0, 100), value: x.id,
+        description: x.compte ? x.compte.slice(0, 100) : undefined })) }] }] });
+  } catch (e) {
+    console.error('/video :', e.message);
+    return discord.followup(i, { content: `❌ Lecture Notion impossible : ${e.message.slice(0, 300)}` });
+  }
+}
+
+async function onVideoMenu(i, action, persoId, offset) {
+  if (action === 'free') {
+    return discord.respond(i, 9, { custom_id: `vf:freem:${persoId}`, title: 'Ton sujet de vidéo',
+      components: [{ type: 1, components: [{ type: 4, custom_id: 'sujet', label: 'Sujet, angle, ton…', style: 2, required: true, max_length: 1000 }] }] });
+  }
+  if (action === 'freem') {
+    const { sujet } = fieldsOf(i);
+    await discord.respond(i, 7, { content: `✅ **C'est parti** : ${sujet.slice(0, 500)}\nStoryboard dans ~5 min.`, components: [] });
+    return startVideo(persoFrom(await notion.page(persoId)), sujet, '/video (sujet libre)');
+  }
+  await discord.respond(i, 6);   // accusé : la suite modifie le message
+  try {
+    if (action === 'perso') return discord.followup(i, await ideasMessage(persoFrom(await notion.page(i.data.values[0])), 0));
+    const perso = persoFrom(await notion.page(persoId));
+    if (action === 'more') return discord.followup(i, await ideasMessage(perso, offset));
+    if (action === 'idea') {
+      const idea = (await notion.todos(perso.idees)).find((x) => x.id === i.data.values[0]);
+      if (!idea) return discord.followup(i, { content: 'Cette idée a déjà été prise ou modifiée : relance /video.', components: [] });
+      const { name, rest } = splitIdea(idea.text);
+      await notion.check(idea.id).catch((e) => console.error('notion (cocher l\'idée) :', e.message));
+      startVideo(perso, `${name}\n${rest}`, '/video (idée Notion)');
+      return discord.followup(i, { content: `✅ **C'est parti** avec ${perso.nom} : **${name}**\nIdée cochée dans Notion, storyboard dans ~5 min.`, components: [] });
+    }
+  } catch (e) {
+    console.error('/video :', e.message);
+    return discord.followup(i, { content: `❌ ${e.message.slice(0, 300)}`, components: [] });
   }
 }
 
@@ -487,6 +618,7 @@ function sweep() {
       discord.send(CHANNEL, { content: `⏰ Pas de choix : je lance\n${list}` }).catch(() => {});
     } else {
       enqueue(job, 'render');
+      note(job, `### Storyboard validé automatiquement (pas de réponse sous ${CHOICE_MS / 3_600_000} h)\n${answersText(job)}`);
       discord.edit(CHANNEL, job.storyboard_message_id, { components: [] }).catch(() => {});
       discord.send(CHANNEL, { content: `⏰ Pas de réponse au storyboard « ${title(job)} » : rendu avec\n${answersText(job)}` }).catch(() => {});
     }
@@ -553,10 +685,11 @@ if (require.main === module) {
   discord.api('GET', '/applications/@me').then((app) => {
     if (app.owner) ALLOWED.add(app.owner.id);
     console.log(`discord : application ${app.name}, comptes autorisés : ${[...ALLOWED].join(', ')}`);
+    return discord.registerCommands(app.id, CHANNEL).then(() => console.log('discord : commande /video enregistrée'));
   }).catch((e) => console.error('discord :', e.message));
   discord.connect(onInteraction);
   server.listen(3000, '0.0.0.0', () => console.log(`worker prêt, ${jobs.size} job(s) chargés, voix ${VOICE}`));
   process.on('SIGTERM', () => server.close(() => process.exit(0)));
 }
 
-module.exports = { onInteraction, launchVideos, answersText, contactSheet, jobs, briefOf };
+module.exports = { onInteraction, launchVideos, answersText, contactSheet, jobs, briefOf, splitIdea, persoFrom };

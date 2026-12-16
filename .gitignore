@@ -66,4 +66,5 @@ compose/*/backups/
 compose/*/tmp/
 compose/*/videos/
 compose/video-factory/music/*/
+compose/video-factory/codex/
 compose/*/restauration/

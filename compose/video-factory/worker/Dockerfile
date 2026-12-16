@@ -1,8 +1,9 @@
-# Worker video-factory : Node + Claude Code + HyperFrames + Chromium + FFmpeg + Kokoro (TTS local).
+# Worker video-factory : Node + Claude Code + Codex CLI (miniatures) + HyperFrames + Chromium + FFmpeg + Kokoro (TTS local).
 # Versions figées ici ; mise à jour : voir ../README.md.
 FROM node:22.24.0-bookworm
 
 ARG CLAUDE_CODE_VERSION=2.1.346
+ARG CODEX_VERSION=0.178.0
 ARG HYPERFRAMES_VERSION=0.10.42
 ARG KOKORO_ONNX_VERSION=0.6.1
 ARG SOUNDFILE_VERSION=0.14.0
@@ -17,7 +18,7 @@ RUN apt-get update \
 RUN python3 -m venv /opt/kokoro \
  && /opt/kokoro/bin/pip install --no-cache-dir kokoro-onnx==${KOKORO_ONNX_VERSION} soundfile==${SOUNDFILE_VERSION}
 
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} hyperframes@${HYPERFRAMES_VERSION} \
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} hyperframes@${HYPERFRAMES_VERSION} \
  && npm cache clean --force \
  && mkdir -p /opt/hyperframes-cache && chown node:node /opt/hyperframes-cache
 
@@ -32,7 +33,8 @@ ENV HYPERFRAMES_BROWSER_PATH=/usr/bin/chromium \
     DO_NOT_TRACK=1 \
     DISABLE_AUTOUPDATER=1 \
     DISABLE_TELEMETRY=1 \
-    DISABLE_ERROR_REPORTING=1
+    DISABLE_ERROR_REPORTING=1 \
+    CODEX_HOME=/codex
 
 USER node
 WORKDIR /app

@@ -70,7 +70,7 @@ bloque les IP privées et `localhost`, sauf les noms en `*.<DOMAIN>`. Exemple nt
 `https://ntfy.<domaine>/homelab-n8n`, en-tête `Authorization: Bearer <token>`. Créer un compte/token ntfy dédié `n8n`
 (écriture sur `homelab-n8n`, voir [compose/ntfy](../ntfy/README.md)) plutôt que réutiliser `scripts`.
 
-Exception : le worker de [video-factory](../video-factory/README.md), joint par `http://video-factory-worker:3000` sur le
+Exception : le worker de video-factory (dépôt privé `Doxah/video-factory`, cloné dans `compose/video-factory`), joint par `http://video-factory-worker:3000` sur le
 réseau interne `video-factory-n8n` (créé par cette stack, `internal: true`), et autorisé par son nom dans `N8N_SSRF_ALLOWED_HOSTNAMES`.
 
 Un service qui n'est pas derrière Traefik (NAS, pfSense) : l'ajouter explicitement, par IP précise, avec

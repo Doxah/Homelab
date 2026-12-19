@@ -65,6 +65,6 @@ compose/*/postgres-data/
 compose/*/backups/
 compose/*/tmp/
 compose/*/videos/
-compose/video-factory/music/*/
-compose/video-factory/codex/
+# video-factory : dépôt privé Doxah/video-factory, cloné ici et ignoré par Homelab
+/compose/video-factory/
 compose/*/restauration/

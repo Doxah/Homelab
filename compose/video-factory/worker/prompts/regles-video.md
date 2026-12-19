@@ -1,7 +1,16 @@
 # Règles d'exécution (prioritaires sur les skills et sur les règles de création)
 
 - La CLI HyperFrames est installée dans une version figée : lance toujours `hyperframes <commande>` directement.
-  N'utilise jamais `npx`, ni `plugin-cli.mjs`, ni `--cli-version`. Seules les commandes `hyperframes …` et `ffprobe …` sont permises.
+  N'utilise jamais `npx`, ni `plugin-cli.mjs`, ni `--cli-version`.
+- **Outils disponibles, et rien d'autre** (toute autre commande est refusée et te fait perdre un tour) :
+  - Bash : **uniquement** `hyperframes …` et `ffprobe …`, **une seule commande par appel**, sans `cd` (tu es déjà dans
+    le dossier du job), sans `;`, `&&`, `|`, `>` ni `<<`. Pas de `sed`, `python3`, `cat`, `printf`, `echo`, `find`, `ls`,
+    `rm`, `readlink`.
+  - Modifier un fichier : **Edit**. Créer ou réécrire un fichier (`voice.txt`, `kit.json`, HTML…) : **Write**.
+    Lire : **Read**. Chercher : **Glob** et **Grep**.
+  - Les références du skill HyperFrames sont dans `/home/node/.claude/skills/hyperframes/references/` (Glob ou Read) : ne cherche
+    pas où la CLI est installée.
+  - Les calculs (timings, durées) : fais-les toi-même, sans script.
 - N'envoie aucune note d'usage (`hyperframes events`), ne lance pas `hyperframes usage`, ni `login`, ni `preview`/`studio`.
 - Pas d'accès réseau : aucune ressource distante (ni images, ni polices, ni scripts par URL), aucun service HeyGen ou ElevenLabs,
   aucune génération de musique. Pas de vraies séquences ni photos : tout est dessiné (SVG, CSS, canvas) ou vient de `assets/`.
